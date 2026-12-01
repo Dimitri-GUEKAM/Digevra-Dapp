@@ -1,6 +1,6 @@
 <section class="crypto-list" aria-labelledby="crypto-list-title">
   <header>
-    <div><p>PORTFOLIO</p><h2 id="crypto-list-title">Cryptos</h2></div>
+    <div><p>COURS ET POSITIONS</p><h2 id="crypto-list-title">Actifs</h2></div>
     <div class="crypto-list-actions">
       <button
         *ngIf="compact"
@@ -34,17 +34,17 @@
       </span>
       <span class="crypto-market">
         <strong>{{ formattedPrice(asset) }}</strong>
+        <small>{{ priceNote(asset) }}</small>
         <small [class.positive]="changeTone(asset) === 'positive'"
           [class.negative]="changeTone(asset) === 'negative'"
           [class.neutral]="changeTone(asset) === 'neutral'">{{ formattedChange(asset) }}</small>
       </span>
       <span class="crypto-value">
         <strong *ngIf="balanceState(asset) === 'confirmed' && usd(asset) !== null">≈ ${{ usd(asset) | number:'1.2-2' }}</strong>
-        <strong *ngIf="balanceState(asset) === 'confirmed' && usd(asset) === null">Valorisation indisponible</strong>
-        <strong *ngIf="balanceState(asset) === 'unavailable'">Solde indisponible</strong>
-        <strong *ngIf="balanceState(asset) === 'loading'">Chargement…</strong>
-        <small *ngIf="balanceState(asset) === 'confirmed'">{{ balance(asset) }} {{ asset.symbol }}</small>
-        <small *ngIf="balanceState(asset) !== 'confirmed'">{{ balance(asset) }}</small>
+        <strong *ngIf="balanceState(asset) === 'confirmed' && usd(asset) === null">Valeur à calculer</strong>
+        <strong *ngIf="balanceState(asset) === 'unavailable'">Non suivie</strong>
+        <strong *ngIf="balanceState(asset) === 'loading'">En vérification</strong>
+        <small>{{ balanceNote(asset) }}</small>
       </span>
     </button>
   </div>

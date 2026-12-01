@@ -67,14 +67,32 @@ export class CryptoAssetListComponent implements OnInit {
 
   formattedPrice(asset: CryptoAssetVariant): string {
     const price = this.price(asset);
-    if (price === null || !Number.isFinite(price)) return 'Prix indisponible';
+    if (price === null || !Number.isFinite(price)) return 'Cours en attente';
     const value = new Intl.NumberFormat('en-US', {
       minimumFractionDigits: 2,
       maximumFractionDigits: price < 1 ? 6 : 2
     }).format(price);
-    return asset.id === 'dgv-digevra'
-      ? `≈ $${value} · indicatif`
-      : `$${value}`;
+    const prefix = asset.id === 'dgv-digevra' || this.market(asset)?.stale
+      ? '≈ '
+      : '';
+    return `${prefix}$${value}`;
+  }
+
+  priceNote(asset: CryptoAssetVariant): string {
+    if (asset.id === 'dgv-digevra') return 'Taux indicatif';
+    const snapshot = this.market(asset);
+    if (snapshot?.stale) return 'Dernier cours enregistré';
+    return snapshot?.usd == null ? 'En attente du fournisseur' : 'Cours de marché';
+  }
+
+  balanceNote(asset: CryptoAssetVariant): string {
+    const value = this.balances[asset.id];
+    if (this.balanceState(asset) === 'loading') return 'Vérification du réseau';
+    if (this.balanceState(asset) === 'confirmed') return `${this.balance(asset)} ${asset.symbol}`;
+    if (!value) return 'Adresse du réseau à ajouter';
+    if (/aucune adresse/i.test(value)) return 'Adresse du réseau à ajouter';
+    if (/fournisseur|réseau|lecture/i.test(value)) return 'Lecture du réseau à réessayer';
+    return 'Position non vérifiée';
   }
 
   formattedChange(asset: CryptoAssetVariant): string {
@@ -96,8 +114,10 @@ export class CryptoAssetListComponent implements OnInit {
 
   balance(asset: CryptoAssetVariant): string {
     const value = this.balances[asset.id];
-    if (value === null || value === undefined) return 'Solde indisponible';
-    if (/^\s*[-—]+\s*$/.test(value)) return 'Solde indisponible';
+    const state = this.balanceState(asset);
+    if (state === 'unavailable') return 'Position non suivie';
+    if (state === 'loading') return 'Vérification en cours…';
+    if (value === null || value === undefined) return 'Position non suivie';
     if (/^[\d]+(?:[.,]\d+)?$/.test(value.trim())) {
       const amount = Number(value.replace(/\s|\u00a0|\u202f/g, '').replace(',', '.'));
       if (Number.isFinite(amount) && amount >= 0) {
@@ -113,7 +133,7 @@ export class CryptoAssetListComponent implements OnInit {
   balanceState(asset: CryptoAssetVariant): 'confirmed' | 'loading' | 'unavailable' {
     const value = this.balances[asset.id];
     if (value === null || value === undefined) return 'unavailable';
-    if (/^Solde indisponible|^Solde temporairement indisponible|^Adresse à configurer/i.test(value)) return 'unavailable';
+    if (/^(?:solde indisponible|position non suivie|solde temporairement indisponible|adresse à configurer)/i.test(value)) return 'unavailable';
     if (/^Chargement/i.test(value)) return 'loading';
     return 'confirmed';
   }

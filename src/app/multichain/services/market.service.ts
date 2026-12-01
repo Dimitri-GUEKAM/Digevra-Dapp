@@ -3,6 +3,8 @@ import type { MarketSnapshot } from '../models/asset';
 
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_ATTEMPTS = 2;
+const PERSISTED_CACHE_KEY = 'digevra_market_snapshots_v1';
+const PERSISTED_CACHE_MAX_AGE_MS = 24 * 60 * 60_000;
 
 @Injectable({ providedIn: 'root' })
 export class MarketService {
@@ -18,7 +20,6 @@ export class MarketService {
     Promise<MarketSnapshot>
   >();
   private readonly cacheMs = 60_000;
-  private readonly staleCacheMs = 15 * 60_000;
 
   async getSnapshots(ids: readonly string[]): Promise<Record<string, MarketSnapshot>> {
     const unique = [...new Set(ids.filter(Boolean))];
@@ -69,12 +70,15 @@ export class MarketService {
     if (!response.ok) {
       const stale: Record<string, MarketSnapshot> = {};
       for (const id of ids) {
-        const cached = this.snapshotCache.get(id);
-        if (cached && cached.expiresAt + this.staleCacheMs > Date.now()) {
-          stale[id] = cached.value;
-        }
+        const cached = this.getLastKnownSnapshot(id);
+        if (cached) stale[id] = cached;
       }
-      if (Object.keys(stale).length === ids.length) return stale;
+      if (Object.keys(stale).length) {
+        return Object.fromEntries(ids.map((id) => [
+          id,
+          stale[id] ?? { usd: null, change24h: null }
+        ]));
+      }
       if (response.status === 429) {
         throw new Error('Limite temporaire du fournisseur de marché (HTTP 429). Réessayez bientôt.');
       }
@@ -86,10 +90,14 @@ export class MarketService {
     }
     const record = body as Record<string, unknown>;
     const result: Record<string, MarketSnapshot> = {};
+    const updatedAt = Date.now();
     for (const id of ids) {
       const item = record[id];
       if (!item || typeof item !== 'object') {
-        result[id] = { usd: null, change24h: null };
+        result[id] = this.getLastKnownSnapshot(id) ?? {
+          usd: null,
+          change24h: null
+        };
         continue;
       }
       const value = item as Record<string, unknown>;
@@ -97,15 +105,63 @@ export class MarketService {
         usd: typeof value['usd'] === 'number' ? value['usd'] : null,
         change24h: typeof value['usd_24h_change'] === 'number'
           ? value['usd_24h_change']
-          : null
+          : null,
+        updatedAt,
+        stale: false
       };
     }
+    this.persistSnapshots(result);
     return result;
   }
 
   private getCachedSnapshot(id: string): MarketSnapshot | undefined {
     const cached = this.snapshotCache.get(id);
     return cached && cached.expiresAt > Date.now() ? cached.value : undefined;
+  }
+
+  private getLastKnownSnapshot(id: string): MarketSnapshot | undefined {
+    try {
+      const raw = localStorage.getItem(PERSISTED_CACHE_KEY);
+      if (!raw) return undefined;
+      const cache = JSON.parse(raw) as Record<string, unknown>;
+      const entry = cache[id];
+      if (!entry || typeof entry !== 'object') return undefined;
+      const saved = entry as Record<string, unknown>;
+      const usd = saved['usd'];
+      const change24h = saved['change24h'];
+      const updatedAt = saved['updatedAt'];
+      if (
+        typeof usd !== 'number' || !Number.isFinite(usd) ||
+        typeof updatedAt !== 'number' ||
+        Date.now() - updatedAt > PERSISTED_CACHE_MAX_AGE_MS
+      ) return undefined;
+      return {
+        usd,
+        change24h: typeof change24h === 'number' ? change24h : null,
+        updatedAt,
+        stale: true
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  private persistSnapshots(snapshots: Readonly<Record<string, MarketSnapshot>>): void {
+    try {
+      const raw = localStorage.getItem(PERSISTED_CACHE_KEY);
+      const saved = raw ? JSON.parse(raw) as Record<string, unknown> : {};
+      for (const [id, snapshot] of Object.entries(snapshots)) {
+        if (snapshot.usd === null || snapshot.updatedAt === undefined) continue;
+        saved[id] = {
+          usd: snapshot.usd,
+          change24h: snapshot.change24h,
+          updatedAt: snapshot.updatedAt
+        };
+      }
+      localStorage.setItem(PERSISTED_CACHE_KEY, JSON.stringify(saved));
+    } catch {
+      // Price persistence is optional; the live response remains usable.
+    }
   }
 
   private async fetchJsonWithRetry(

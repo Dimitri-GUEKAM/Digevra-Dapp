@@ -57,16 +57,18 @@ describe('CryptoAssetListComponent', () => {
     expect(component.changeTone(asset)).toBe('neutral');
   });
 
-  it('shows unavailable and loading states instead of ambiguous dashes', () => {
+  it('distinguishes untracked positions from loading balances', () => {
     const component = new CryptoAssetListComponent();
     const btc = CRYPTO_ASSETS.find((item) => item.id === 'btc-bitcoin')!;
-    component.balances = { 'btc-bitcoin': 'Solde indisponible' };
+    component.balances = { 'btc-bitcoin': 'Solde indisponible · Aucune adresse compatible n’est enregistrée pour ce réseau.' };
     expect(component.balanceState(btc)).toBe('unavailable');
-    expect(component.balance(btc)).toBe('Solde indisponible');
+    expect(component.balance(btc)).toBe('Position non suivie');
+    expect(component.balanceNote(btc)).toBe('Adresse du réseau à ajouter');
     expect(component.usd(btc)).toBeNull();
 
     component.balances = { 'btc-bitcoin': 'Chargement…' };
     expect(component.balanceState(btc)).toBe('loading');
+    expect(component.balanceNote(btc)).toBe('Vérification du réseau');
   });
 
   it('displays a confirmed zero as zero and values it at zero USD', () => {
@@ -86,7 +88,8 @@ describe('CryptoAssetListComponent', () => {
     component.balances = { 'dgv-digevra': '4 995,00' };
     const dgv = CRYPTO_ASSETS.find((item) => item.id === 'dgv-digevra')!;
 
-    expect(component.formattedPrice(dgv)).toBe('≈ $0.25 · indicatif');
+    expect(component.formattedPrice(dgv)).toBe('≈ $0.25');
+    expect(component.priceNote(dgv)).toBe('Taux indicatif');
     expect(component.usd(dgv)).toBe(1248.75);
   });
 

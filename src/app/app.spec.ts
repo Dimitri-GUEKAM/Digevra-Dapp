@@ -403,7 +403,7 @@ describe('App', () => {
     expect(compiled.querySelector('.v3-balance-number')?.textContent)
       .toContain('$0.00');
     expect(compiled.querySelector('.v3-balance-footer')?.textContent)
-      .toContain('Total partiel');
+      .toContain('Estimation partielle');
     expect(compiled.querySelector('.v3-snapshot-stale')).toBeNull();
     expect(compiled.querySelector('.v3-action:not(.v3-coming-soon)')?.hasAttribute('disabled'))
       .toBe(false);

@@ -413,7 +413,7 @@ export class App implements OnInit, OnDestroy {
         ? formatDgvBalanceFixedDisplay(snapshotBalance)
         : this.balanceLoading
           ? 'Chargement…'
-          : 'Solde indisponible';
+          : 'Solde non vérifié';
     return {
       ...this.cryptoBalancesByAsset,
       'dgv-digevra': dgvBalance
@@ -424,7 +424,7 @@ export class App implements OnInit, OnDestroy {
     if (!this.selectedSendAsset || this.selectedSendAsset.id === 'dgv-digevra') {
       return this.soldeDgvWalletPresentation;
     }
-    return this.cryptoBalances[this.selectedSendAsset.id] ?? 'Solde indisponible';
+    return this.cryptoBalances[this.selectedSendAsset.id] ?? 'Solde non vérifié';
   }
 
   get sendTokenOptions(): readonly CryptoAssetVariant[] {
@@ -473,14 +473,14 @@ export class App implements OnInit, OnDestroy {
   sendTokenBalancePresentation(symbol: string): string {
     if (symbol === 'DGV') {
       return this.soldeDgvWalletPresentation === '—'
-        ? 'Solde indisponible'
+        ? 'Solde non vérifié'
         : `${this.soldeDgvWalletPresentation} DGV`;
     }
     const variants = this.cryptoAssets.filter((asset) => asset.symbol === symbol);
     const balances = variants.map((asset) => this.cryptoBalances[asset.id]);
     if (balances.some((balance) => typeof balance !== 'string' ||
       !/^\d+(?:\.\d+)?$/.test(balance))) {
-      return 'Certaines lectures sont indisponibles';
+      return 'Solde non vérifié sur certains réseaux';
     }
     const total = balances.reduce((sum, balance) => sum + Number(balance), 0);
     return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 6 }).format(total)} ${symbol}`;
@@ -990,7 +990,7 @@ export class App implements OnInit, OnDestroy {
           const previous = this.assetState.getBalance(walletId, asset.id);
           const hasVerifiedCache = !!previous?.balance &&
             previous.state === 'loading';
-          balances[asset.id] = `Solde indisponible · ${message}`;
+          balances[asset.id] = `Position non suivie · ${message}`;
           this.assetState.setBalance({
             assetId: asset.id,
             walletId,
@@ -1271,7 +1271,7 @@ export class App implements OnInit, OnDestroy {
       balanceLoading: false
     }));
     this.soldeDgvMessage = this.adresseWallet
-      ? 'Solde indisponible — réseau déconnecté'
+      ? 'Solde non vérifié — réseau déconnecté'
       : '';
     this.cdr.detectChanges();
 
@@ -1324,7 +1324,7 @@ export class App implements OnInit, OnDestroy {
         this.actualChainId = null;
         this.soldeDgvDisplay = '—';
         this.soldeDgvMessage = this.adresseWallet
-          ? 'Solde indisponible — réseau déconnecté'
+          ? 'Solde non vérifié — réseau déconnecté'
           : '';
         if (this.activeNetworkKey === 'digevra-local' && this.adresseWallet) {
           await this.restaurerSnapshot(this.adresseWallet);
@@ -1369,7 +1369,7 @@ export class App implements OnInit, OnDestroy {
       this.networkError = `La connexion RPC à ${this.activeNetwork.name} a été perdue.`;
       this.soldeDgvDisplay = '—';
       this.soldeDgvMessage = this.adresseWallet
-        ? 'Solde indisponible — réseau déconnecté'
+        ? 'Solde non vérifié — réseau déconnecté'
         : '';
       if (this.activeNetworkKey === 'digevra-local' && this.adresseWallet) {
         void this.restaurerSnapshot(this.adresseWallet);
@@ -3665,7 +3665,7 @@ export class App implements OnInit, OnDestroy {
         await this.restaurerSnapshot(this.adresseWallet);
       } else {
         this.soldeDgvDisplay = '—';
-        this.soldeDgvMessage = 'Solde indisponible — réseau déconnecté';
+        this.soldeDgvMessage = 'Solde non vérifié — réseau déconnecté';
       }
       return;
     }
@@ -3740,7 +3740,7 @@ export class App implements OnInit, OnDestroy {
         this.soldeEth = null;
         this.soldeDgv = 0;
         this.soldeDgvDisplay = '—';
-        this.soldeDgvMessage = 'Solde indisponible — réseau déconnecté';
+        this.soldeDgvMessage = 'Solde non vérifié — réseau déconnecté';
         this.rpcConnected = false;
         this.reseauEnLigne = false;
         this.actualChainId = null;
@@ -3819,7 +3819,7 @@ export class App implements OnInit, OnDestroy {
           'Les soldes Sepolia n’ont pas pu être vérifiés via le RPC.';
         this.soldeEth = null;
         this.soldeDgvDisplay = '—';
-        this.soldeDgvMessage = 'Solde indisponible — réseau déconnecté';
+        this.soldeDgvMessage = 'Solde non vérifié — réseau déconnecté';
         this.rpcConnected = false;
         this.reseauEnLigne = false;
         this.actualChainId = null;

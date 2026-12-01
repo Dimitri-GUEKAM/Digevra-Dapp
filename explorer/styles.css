@@ -40,19 +40,24 @@ h1 span { color:#a99aff; }
 .search input::placeholder { color:#77839d; }
 .search button { cursor:pointer; padding:12px 19px; background:linear-gradient(135deg,#7458ef,#4b55ce); border:0; color:white; }
 .stats-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; margin:24px 0; }
+.dashboard-section { margin-top: 28px; }
+.section-heading { display:flex; align-items:baseline; justify-content:space-between; gap:16px; margin-bottom:12px; }
+.section-heading h2 { margin:0; font-size:17px; }
+.section-heading .subtle { margin:0; }
 .stat-card,.panel,.detail-card { border:1px solid #202b43; background:linear-gradient(145deg,#111a2b,#0d1422); border-radius:15px; }
 .stat-card { padding:19px; }
 .stat-label { color:#8996b0; font-size:12px; }
 .stat-value { display:block; margin-top:12px; font-size:25px; font-weight:750; }
 .stat-hint { display:block; margin-top:6px; color:#76839d; font-size:11px; }
 .columns { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+.columns .table-wrap { max-height: 340px; overflow: auto; overscroll-behavior: contain; scrollbar-color: #514882 #111827; scrollbar-width: thin; }
 .panel { overflow:hidden; }
 .panel-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:18px 20px; border-bottom:1px solid #202b43; }
 .panel-head h2,.page-title { margin:0; font-size:17px; }
 .text-link { color:#a999ff; font-size:12px; font-weight:700; }
 .table-wrap { width:100%; overflow-x:auto; }
 table { width:100%; border-collapse:collapse; text-align:left; font-size:12px; }
-th { padding:12px 15px; color:#76839d; font-weight:600; white-space:nowrap; }
+th { position:sticky; top:0; z-index:1; padding:12px 15px; color:#9daac3; background:#111a2b; font-weight:600; white-space:nowrap; }
 td { padding:14px 15px; border-top:1px solid #1d273b; color:#c7d0e3; white-space:nowrap; }
 tbody tr:hover { background:#151e30; }
 .mono { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
@@ -96,6 +101,9 @@ footer { display:flex; justify-content:space-between; gap:20px; padding:20px 0 2
   .stat-card { padding:14px; }
   .stat-value { font-size:21px; }
   .columns { grid-template-columns:1fr; }
+  .columns .table-wrap { max-height: 280px; }
+  .dashboard-section { margin-top: 22px; }
+  .section-heading { align-items:flex-start; flex-direction:column; gap:5px; }
   .details-grid { grid-template-columns:1fr; }
   .page-heading { align-items:flex-start; flex-direction:column; }
   footer { flex-direction:column; gap:8px; }

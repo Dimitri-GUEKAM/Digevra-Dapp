@@ -143,7 +143,7 @@
             <strong>{{ account.name }}</strong>
             <small>{{ account.address }}</small>
             <small class="wallet-manager-balance">
-              {{ account.balanceLoading ? 'Solde en cours…' : account.balanceDgv !== null ? account.balanceDgv + ' DGV' : 'Solde indisponible' }}
+              {{ account.balanceLoading ? 'Solde en cours…' : account.balanceDgv !== null ? account.balanceDgv + ' DGV' : 'Solde non vérifié' }}
             </small>
             <small class="wallet-manager-kind" *ngIf="account.kind === 'watch'">Lecture seule</small>
             <small class="wallet-manager-kind" *ngIf="account.id === primaryWalletId">Portefeuille principal</small>
@@ -264,7 +264,7 @@
           <ng-template #visiblePortfolioTotal>
             <div class="v3-balance-number" aria-live="polite">{{ portfolioTotalPresentation }}</div>
           </ng-template>
-          <p class="v3-balance-footer" role="status" *ngIf="portfolioTotalIsPartial">Total partiel · certains soldes ou prix ne sont pas disponibles.</p>
+          <p class="v3-balance-footer" role="status" *ngIf="portfolioTotalIsPartial">Estimation partielle · seuls les actifs vérifiés sont comptabilisés.</p>
           <button type="button" class="v3-balance-refresh" (click)="actualiserSolde()" [disabled]="networkSwitchInProgress || balanceLoading" aria-label="Actualiser le solde">Actualiser le solde <span aria-hidden="true">↻</span></button>
         </section>
         <div class="v3-actions" aria-label="Actions du portefeuille">
@@ -505,7 +505,7 @@
           *ngFor="let asset of sendNetworkOptions" (click)="choisirReseauEnvoi(asset)">
           <img [src]="asset.logoUrl" [alt]="''" width="38" height="38" />
           <span><strong>{{ asset.networkName }}</strong><small>{{ asset.name }} · {{ asset.standard | uppercase }}</small></span>
-          <span class="send-asset-value"><strong>{{ cryptoBalances[asset.id] || 'Solde indisponible' }} {{ asset.symbol }}</strong>
+          <span class="send-asset-value"><strong>{{ cryptoBalances[asset.id] || 'Solde non vérifié' }} {{ asset.symbol }}</strong>
             <small>{{ sendAssetValuePresentation(asset) }}</small></span>
         </button>
       </div>

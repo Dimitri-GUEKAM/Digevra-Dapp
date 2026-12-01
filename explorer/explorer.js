@@ -148,11 +148,17 @@ async function renderDashboard() {
   const actualHead = Number(BigInt(head));
   content.innerHTML = `
     <div class="page-heading"><div><h2 class="page-title">Vue d’ensemble</h2><p class="subtle">Données de l’indexeur local et du RPC Besu.</p></div><div class="network-badge"><span class="live-dot ${actualChain === 20261019 ? '' : 'offline'}"></span><span><strong>${actualChain === 20261019 ? 'RPC vérifié' : 'Chain ID inattendu'}</strong><small>Chain ID réel ${actualChain}</small></span></div></div>
-    ${statsCards({ ...stats, chainHead: actualHead })}
+    <section class="dashboard-section" aria-label="État du réseau">
+      <div class="section-heading"><h2>Réseau en direct</h2><p class="subtle">Indicateurs vérifiés auprès du RPC et de l’indexeur.</p></div>
+      ${statsCards({ ...stats, chainHead: actualHead })}
+    </section>
+    <section class="dashboard-section" aria-label="Activité récente">
+    <div class="section-heading"><h2>Activité récente</h2><p class="subtle">Parcourez les données sans quitter cette vue.</p></div>
     <div class="columns">
       ${tablePanel('Blocs récents', 'blocks', ['Bloc', 'Hash', 'Transactions', 'Horodatage'], blockRows(blocks.items))}
       ${tablePanel('Transactions récentes', 'transactions', ['Hash', 'Expéditeur', 'Destinataire', 'Montant', 'Bloc', 'Statut'], txRows(transactions.items))}
     </div>
+    </section>
     ${!stats.historyComplete ? '<p class="message">L’indexeur n’a pas encore confirmé un historique complet depuis le bloc genesis.</p>' : ''}
   `;
 }

@@ -15,4 +15,6 @@ export interface CryptoAssetVariant {
 export interface MarketSnapshot {
   usd: number | null;
   change24h: number | null;
+  updatedAt?: number;
+  stale?: boolean;
 }

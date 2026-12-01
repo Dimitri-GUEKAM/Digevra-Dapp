@@ -10,6 +10,69 @@
     border-radius: 16px;
   }
 
+  @media(max-width:750px) {
+    .crypto-row {
+      grid-template-columns: 30px minmax(0, 1fr) minmax(78px, auto);
+      align-items: center;
+    }
+
+    .crypto-market,
+    .crypto-value {
+      grid-column: 2 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      text-align: left;
+    }
+
+    .crypto-market {
+      grid-row: 2;
+    }
+
+    .crypto-value {
+      grid-row: 3;
+    }
+
+    .crypto-market small,
+    .crypto-value small {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .crypto-row {
+      grid-template-rows: auto auto auto;
+      min-height: 78px;
+      padding: 7px 8px;
+      row-gap: 3px;
+    }
+
+    .crypto-logo {
+      grid-row: 1 / 4;
+    }
+
+    .crypto-main {
+      grid-row: 1;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .crypto-main small {
+      overflow: hidden;
+      text-align: right;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .crypto-market strong,
+    .crypto-value strong {
+      flex: 0 0 auto;
+    }
+  }
+
   .crypto-list header {
     min-height: 32px;
     flex: 0 0 auto;

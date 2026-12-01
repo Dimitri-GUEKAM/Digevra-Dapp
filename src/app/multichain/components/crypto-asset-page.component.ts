@@ -153,8 +153,8 @@ export class CryptoAssetPageComponent implements OnInit, OnDestroy {
       return `≈ $${this.formatUsd(this.digevraRate)} · taux indicatif, pas un prix de marché`;
     }
     return this.market?.usd === null || this.market?.usd === undefined
-      ? 'Prix actuel indisponible'
-      : `Prix actuel : $${this.formatUsd(this.market.usd)}`;
+      ? 'Cours en attente'
+      : `${this.market.stale ? 'Dernier cours enregistré : ≈ ' : 'Prix actuel : '}$${this.formatUsd(this.market.usd)}`;
   }
 
   get changeLabel(): string {
@@ -180,17 +180,17 @@ export class CryptoAssetPageComponent implements OnInit, OnDestroy {
 
   get balanceDisplay(): string {
     if (this.balance === null) return this.balanceState === 'loading'
-      ? 'Chargement…'
+      ? 'Vérification en cours…'
       : this.balanceState === 'available'
         ? '0'
-        : 'Solde indisponible';
+        : 'Position non suivie';
     const amount = Number(this.balance);
     return Number.isFinite(amount)
       ? new Intl.NumberFormat('fr-FR', {
           minimumFractionDigits: amount === 0 || this.asset?.id === 'dgv-digevra' ? 2 : 0,
           maximumFractionDigits: 6
         }).format(amount)
-      : 'Solde indisponible';
+      : 'Position non vérifiée';
   }
 
   get usdBalance(): string | null {
@@ -388,7 +388,10 @@ export class CryptoAssetPageComponent implements OnInit, OnDestroy {
       this.balanceState = 'available';
     } else if (cached?.state === 'unavailable' && this.balance === null) {
       this.balanceState = 'unavailable';
-      this.balanceMessage = cached.message ?? 'Solde indisponible.';
+      this.balanceMessage = cached.message?.replace(
+        /^Solde indisponible\b/i,
+        'Position non suivie'
+      ) ?? 'Position non suivie.';
     }
     this.assetState.setBalance({
       assetId: asset.id,
