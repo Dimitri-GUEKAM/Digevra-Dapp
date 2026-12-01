@@ -27,7 +27,14 @@ for (const file of explorerFiles) {
 const walletHtml = await readFile(resolve(output, 'index.html'), 'utf8');
 const explorerHtml = await readFile(resolve(explorerOutput, 'index.html'), 'utf8');
 const config = await readFile(resolve(output, 'digevra-config.js'), 'utf8');
+const explorerScript = await readFile(resolve(explorerOutput, 'explorer.js'));
+const explorerStyles = await readFile(resolve(explorerOutput, 'styles.css'));
 const configVersion = createHash('sha256').update(config).digest('hex').slice(0, 12);
+const explorerAssetVersion = createHash('sha256')
+  .update(explorerScript)
+  .update(explorerStyles)
+  .digest('hex')
+  .slice(0, 12);
 
 function versionConfigScript(html, source) {
   const script = new RegExp(`<script src="${source}"></script>`, 'g');
@@ -37,8 +44,26 @@ function versionConfigScript(html, source) {
   return html.replace(script, `<script src="${source}?v=${configVersion}"></script>`);
 }
 
+function versionAssetReference(html, attribute, source, version) {
+  const reference = `${attribute}="${source}"`;
+  if (html.split(reference).length - 1 !== 1) {
+    throw new Error(`Expected exactly one ${attribute} reference to ${source}.`);
+  }
+  return html.replace(reference, `${attribute}="${source}?v=${version}"`);
+}
+
 const versionedWalletHtml = versionConfigScript(walletHtml, 'digevra-config.js');
-const versionedExplorerHtml = versionConfigScript(explorerHtml, '../digevra-config.js');
+const versionedExplorerHtml = versionAssetReference(
+  versionAssetReference(
+    versionConfigScript(explorerHtml, '../digevra-config.js'),
+    'href',
+    './styles.css',
+    explorerAssetVersion
+  ),
+  'src',
+  './explorer.js',
+  explorerAssetVersion
+);
 await Promise.all([
   writeFile(resolve(output, 'index.html'), versionedWalletHtml),
   writeFile(resolve(explorerOutput, 'index.html'), versionedExplorerHtml)
@@ -110,9 +135,9 @@ function assertPublicHttpsEndpoint(value, name) {
 if (!versionedWalletHtml.includes('<base href="/Digevra-Dapp/">')) {
   throw new Error('Wallet build has an unexpected GitHub Pages base href.');
 }
-if (!versionedExplorerHtml.includes('href="./styles.css"') ||
-    !versionedExplorerHtml.includes('src="./explorer.js"')) {
-  throw new Error('Explorer assets must use relative paths for GitHub Pages.');
+if (!versionedExplorerHtml.includes(`href="./styles.css?v=${explorerAssetVersion}"`) ||
+    !versionedExplorerHtml.includes(`src="./explorer.js?v=${explorerAssetVersion}"`)) {
+  throw new Error('Explorer assets must use versioned relative paths for GitHub Pages.');
 }
 if (!versionedWalletHtml.includes(`digevra-config.js?v=${configVersion}`) ||
     !versionedExplorerHtml.includes(`../digevra-config.js?v=${configVersion}`)) {
