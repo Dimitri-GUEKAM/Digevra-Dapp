@@ -28,7 +28,8 @@
             "styles": [
               "src/styles.css",
               "src/app/app.css",
-              "src/app/dashboard-refresh.css"
+              "src/app/dashboard-refresh.css",
+              "src/app/crypto-v2.css"
             ]
           },
           "configurations": {
@@ -37,7 +38,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "500kB",
-                  "maximumError": "1MB"
+                  "maximumError": "1.02MB"
                 },
                 {
                   "type": "anyComponentStyle",

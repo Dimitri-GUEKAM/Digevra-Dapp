@@ -7,6 +7,7 @@ import {
 
 const BASE58_ADDRESS = /^[13][1-9A-HJ-NP-Za-km-z]{25,34}$/;
 const BECH32_ADDRESS = /^bc1[ac-hj-np-z02-9]{11,71}$/i;
+const REQUEST_TIMEOUT_MS = 10_000;
 
 export function isBitcoinMainnetAddress(address: string): boolean {
   const value = address.trim();
@@ -22,7 +23,9 @@ export function isBitcoinMainnetAddress(address: string): boolean {
 }
 
 export class BitcoinApiAdapter implements ChainAdapter {
-  constructor(private readonly request: typeof fetch = fetch) {}
+  constructor(
+    private readonly request: typeof fetch = globalThis.fetch.bind(globalThis)
+  ) {}
 
   isValidAddress(address: string): boolean {
     return isBitcoinMainnetAddress(address);
@@ -39,24 +42,42 @@ export class BitcoinApiAdapter implements ChainAdapter {
       throw new Error('API Bitcoin non configurée.');
     }
 
-    const response = await this.request(
-      `${network.apiUrl.replace(/\/$/, '')}/address/${encodeURIComponent(address.trim())}`
-    );
-    if (!response.ok) {
-      throw new Error(`API Bitcoin indisponible (HTTP ${response.status}).`);
+    const urls = [
+      `${network.apiUrl.replace(/\/$/, '')}/address/${encodeURIComponent(address.trim())}`,
+      `https://blockstream.info/api/address/${encodeURIComponent(address.trim())}`
+    ];
+    let lastError = 'Fournisseur Bitcoin inaccessible.';
+    for (const url of [...new Set(urls)]) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      try {
+        const candidate = await this.request(url, { signal: controller.signal });
+        if (!candidate.ok) {
+          lastError = `API Bitcoin indisponible (HTTP ${candidate.status}).`;
+          continue;
+        }
+        const body: unknown = await candidate.json();
+        if (!isAddressSummary(body)) {
+          throw new Error('Réponse de solde Bitcoin invalide.');
+        }
+        const confirmed =
+          BigInt(body.chain_stats.funded_txo_sum) -
+          BigInt(body.chain_stats.spent_txo_sum);
+        const pending =
+          BigInt(body.mempool_stats.funded_txo_sum) -
+          BigInt(body.mempool_stats.spent_txo_sum);
+        return formatUnits(confirmed + pending, network.nativeAsset.decimals);
+      } catch (error) {
+        lastError = error instanceof Error && error.name === 'AbortError'
+          ? 'Délai dépassé pour le fournisseur Bitcoin.'
+          : error instanceof Error
+            ? error.message
+            : 'Fournisseur Bitcoin inaccessible.';
+      } finally {
+        clearTimeout(timeout);
+      }
     }
-
-    const body: unknown = await response.json();
-    if (!isAddressSummary(body)) {
-      throw new Error('Réponse de solde Bitcoin invalide.');
-    }
-    const confirmed =
-      BigInt(body.chain_stats.funded_txo_sum) -
-      BigInt(body.chain_stats.spent_txo_sum);
-    const pending =
-      BigInt(body.mempool_stats.funded_txo_sum) -
-      BigInt(body.mempool_stats.spent_txo_sum);
-    return formatUnits(confirmed + pending, network.nativeAsset.decimals);
+    throw new Error(lastError);
   }
 
   async getTokenBalance(

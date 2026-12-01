@@ -53,6 +53,7 @@ jobs:
       - name: Verify published application files
         run: |
           test -f dist/dapp-frontend/browser/index.html
+          test -f dist/dapp-frontend/browser/404.html
           test -f dist/dapp-frontend/browser/digevra-config.js
           test -f dist/dapp-frontend/browser/explorer/index.html
           test -f dist/dapp-frontend/browser/explorer/explorer.js

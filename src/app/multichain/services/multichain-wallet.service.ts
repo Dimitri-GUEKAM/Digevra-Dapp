@@ -15,6 +15,10 @@ import {
   MultiChainWalletAccount
 } from '../models/network';
 import { MULTICHAIN_NETWORK_BY_ID } from '../config/networks';
+import {
+  tronAddressFromEvmAddress,
+  tronAddressFromPrivateKey
+} from '../tron-address';
 
 const EVM_NETWORKS: readonly MultiChainNetworkId[] = [
   'ethereum',
@@ -30,7 +34,18 @@ export class MultiChainWalletService {
     signer: Wallet | HDNodeWallet
   ): MultiChainWalletAccount[] {
     if (!isMnemonicWallet(signer)) {
-      return this.evmAccounts(walletId, walletName, signer.address, 'private-key', true);
+      return [
+        ...this.evmAccounts(walletId, walletName, signer.address, 'private-key', true),
+        this.account(
+          walletId,
+          walletName,
+          'tron',
+          tronAddressFromPrivateKey(signer.privateKey),
+          'private-key',
+          null,
+          true
+        )
+      ];
     }
 
     const mnemonic = signer.mnemonic.phrase;
@@ -67,6 +82,18 @@ export class MultiChainWalletService {
       ));
     }
 
+    const tronPath = `m/44'/195'/${accountIndex}'/0/0`;
+    const tronWallet = HDNodeWallet.fromPhrase(mnemonic, '', tronPath);
+    records.push(this.account(
+      walletId,
+      walletName,
+      'tron',
+      tronAddressFromPrivateKey(tronWallet.privateKey),
+      'mnemonic',
+      tronPath,
+      true
+    ));
+
     const solanaPath = `m/44'/501'/${accountIndex}'/0'`;
     const seed = Mnemonic.fromPhrase(mnemonic).computeSeed();
     const derived = derivePath(solanaPath, seed.slice(2));
@@ -92,13 +119,24 @@ export class MultiChainWalletService {
     walletName: string,
     address: string
   ): MultiChainWalletAccount[] {
-    return this.evmAccounts(
+    return [
+      ...this.evmAccounts(
       walletId,
       walletName,
       address,
       'watch',
       false
-    );
+      ),
+      this.account(
+        walletId,
+        walletName,
+        'tron',
+        tronAddressFromEvmAddress(address),
+        'watch',
+        null,
+        false
+      )
+    ];
   }
 
   private evmAccounts(
@@ -140,7 +178,15 @@ export class MultiChainWalletService {
       source,
       derivationPath,
       keyAvailable,
-      canSign: keyAvailable && networkId === 'digevra'
+      canSign: keyAvailable && (
+        networkId === 'digevra' ||
+        networkId === 'ethereum' ||
+        networkId === 'bnb-smart-chain' ||
+        networkId === 'polygon' ||
+        networkId === 'arbitrum' ||
+        networkId === 'base' ||
+        networkId === 'optimism'
+      )
     };
   }
 }

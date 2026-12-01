@@ -40,7 +40,10 @@ describe('IndexerService', () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/address/0x1111111111111111111111111111111111111111/transactions?limit=5&offset=10',
-      { headers: { accept: 'application/json' } }
+      expect.objectContaining({
+        headers: { accept: 'application/json' },
+        signal: expect.any(AbortSignal)
+      })
     );
     expect(result.pagination.total).toBe(15);
   });
@@ -70,7 +73,10 @@ describe('IndexerService', () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/address/0x35b4336eF00eD099e030D29f925f2C69FD86b912/transactions?limit=10&offset=0',
-      { headers: { accept: 'application/json' } }
+      expect.objectContaining({
+        headers: { accept: 'application/json' },
+        signal: expect.any(AbortSignal)
+      })
     );
     expect(result).toHaveProperty('items');
     expect(result.items).toEqual([]);

@@ -7,9 +7,33 @@ import {
 } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { MultiChainAssetsComponent } from './multichain/components/multichain-assets.component';
 import { MultiChainWalletService } from './multichain/services/multichain-wallet.service';
-import { MultiChainWalletAccount } from './multichain/models/network';
+import { MultiChainService } from './multichain/services/multichain.service';
+import { ActiveWalletStateService } from './multichain/services/active-wallet-state.service';
+import { TransactionEngineService } from './multichain/services/transaction-engine.service';
+import {
+  MultiChainNetworkId,
+  MultiChainWalletAccount,
+  TokenConfig
+} from './multichain/models/network';
+import { CryptoAssetListComponent } from './multichain/components/crypto-asset-list.component';
+import { ReceiveModalComponent } from './multichain/components/receive-modal.component';
+import { CRYPTO_ASSETS } from './multichain/config/assets';
+import { MULTICHAIN_NETWORK_BY_ID } from './multichain/config/networks';
+import type { CryptoAssetVariant, MarketSnapshot } from './multichain/models/asset';
+import { calculatePortfolioValuation } from './multichain/services/portfolio-valuation';
+import type { PreparedEvmTransfer } from './multichain/adapters/evm-transaction.adapter';
+import {
+  readExternalTransaction,
+  saveExternalTransaction,
+  TrackedExternalTransaction
+} from './external-transaction-tracking';
+import { MarketService } from './multichain/services/market.service';
+import { CryptoAssetActionsService } from './multichain/services/crypto-asset-actions.service';
+import { AssetStateService } from './multichain/services/asset-state.service';
 import {
   formatEther,
   getAddress,
@@ -17,6 +41,7 @@ import {
   parseEther,
   JsonRpcProvider,
   Wallet,
+  formatUnits,
   isAddress
 } from 'ethers';
 
@@ -57,6 +82,91 @@ import {
   TrackedTransaction,
   TrackedTransactionStatus
 } from './transaction-tracking';
+
+export interface PasswordPolicyResult {
+  minLength: boolean;
+  letter: boolean;
+  digit: boolean;
+  confirmed: boolean;
+  valid: boolean;
+}
+
+export function formatDgvBalanceFixedDisplay(amount: string): string {
+  const match = amount.match(/^(\d+)(?:\.(\d+))?$/);
+  if (!match) return amount;
+  let cents = BigInt(`${match[1]}${(match[2] ?? '').padEnd(2, '0').slice(0, 2)}`);
+  if (Number((match[2] ?? '0')[2] ?? '0') >= 5) cents += 1n;
+  const groupedWhole = new Intl.NumberFormat('fr-FR', {
+    maximumFractionDigits: 0
+  }).format(cents / 100n);
+  const fractional = String(cents % 100n).padStart(2, '0');
+  return `${groupedWhole},${fractional}`;
+}
+
+export function evaluatePasswordPolicy(password: string, confirmation: string): PasswordPolicyResult {
+  const minLength = password.length >= 8;
+  const letter = /\p{L}/u.test(password);
+  const digit = /[0-9]/.test(password);
+  const confirmed = password.length > 0 && password === confirmation;
+  return {
+    minLength,
+    letter,
+    digit,
+    confirmed,
+    valid: minLength && letter && digit && confirmed
+  };
+}
+
+export interface DigevraUserProfile {
+  username: string;
+  selectedWalletId: string;
+  recoverySaved: boolean;
+}
+
+export const DIGEVRA_PROFILE_STORAGE_KEY = 'digevra_profile_v1';
+export const DIGEVRA_ACTIVE_VIEW_STORAGE_KEY = 'digevra_active_view_v1';
+export const DIGEVRA_ACTIVE_NETWORK_STORAGE_KEY = 'digevra_active_network_v1';
+export const DIGEVRA_BALANCE_HIDDEN_STORAGE_KEY = 'digevra_balance_hidden_v1';
+
+export type PersistedDigevraView = 'wallet' | 'activite' | 'parametres' | 'nft';
+
+export interface DigevraAppPreferences {
+  view: PersistedDigevraView;
+  networkKey: NetworkKey;
+  balanceHidden: boolean;
+}
+
+export function readDigevraAppPreferences(storage: Storage): DigevraAppPreferences {
+  const storedView = storage.getItem(DIGEVRA_ACTIVE_VIEW_STORAGE_KEY);
+  const storedNetwork = storage.getItem(DIGEVRA_ACTIVE_NETWORK_STORAGE_KEY);
+  return {
+    view: storedView === 'activite' ||
+      storedView === 'parametres' ||
+      storedView === 'nft'
+      ? storedView
+      : 'wallet',
+    networkKey: storedNetwork && isNetworkKey(storedNetwork)
+      ? storedNetwork
+      : 'digevra-local',
+    balanceHidden: storage.getItem(DIGEVRA_BALANCE_HIDDEN_STORAGE_KEY) === 'true'
+  };
+}
+
+export function readDigevraUserProfile(storage: Storage): DigevraUserProfile | null {
+  const raw = storage.getItem(DIGEVRA_PROFILE_STORAGE_KEY);
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<DigevraUserProfile>;
+    if (typeof value.username !== 'string' || !value.username.trim()) return null;
+    return {
+      username: value.username.trim().slice(0, 64),
+      selectedWalletId: typeof value.selectedWalletId === 'string' ? value.selectedWalletId : '',
+      recoverySaved: value.recoverySaved === true
+    };
+  } catch {
+    return null;
+  }
+}
 
 function formatBalanceAmount(amount: string): string {
   const [whole, fraction = ''] = amount.split('.');
@@ -123,6 +233,7 @@ interface PreparedNativeTransfer {
   isEip1559: boolean;
   estimatedFee: bigint;
   estimatedFeeDgv: string;
+  nonce: number;
   chainId: number;
 }
 
@@ -131,13 +242,28 @@ interface ManagedWallet extends StoredWalletAccount {
   balanceLoading: boolean;
 }
 
+const BALANCE_NETWORKS: readonly MultiChainNetworkId[] = [
+  'bitcoin',
+  'ethereum',
+  'solana',
+  'bnb-smart-chain',
+  'polygon',
+  'arbitrum',
+  'base',
+  'optimism',
+  'tron'
+];
+
 @Component({
   selector: 'app-root',
   standalone: true,
   imports: [
     CommonModule,
     FormsModule,
-    MultiChainAssetsComponent
+    MultiChainAssetsComponent,
+    CryptoAssetListComponent,
+    ReceiveModalComponent,
+    RouterOutlet
   ],
   templateUrl: './app.html'
 })
@@ -166,12 +292,37 @@ export class App implements OnInit, OnDestroy {
   transactionsTotal = 0;
   transactionsPage = 0;
   readonly transactionsPageSize = 10;
+  activityFilter: 'all' | 'sent' | 'received' | 'pending' | 'confirmed' | 'failed' = 'all';
+  activityAssetFilter = 'all';
+  activityNetworkFilter = 'all';
+
+  get filteredTransactions(): IndexedTransaction[] {
+    return this.transactions.filter((transaction) => {
+      const sent = this.estEnvoyee(transaction);
+      if (this.activityFilter === 'sent' && !sent) return false;
+      if (this.activityFilter === 'received' && sent) return false;
+      if (this.activityFilter === 'pending' && this.dernierHashTransaction !== transaction.hash) return false;
+      if (this.activityFilter === 'confirmed' && transaction.status !== 1) return false;
+      if (this.activityFilter === 'failed' && transaction.status !== 0) return false;
+      if (this.activityAssetFilter !== 'all' && this.activityAssetFilter !== 'DGV') return false;
+      if (this.activityNetworkFilter !== 'all' && this.activityNetworkFilter !== 'digevra') return false;
+      return true;
+    });
+  }
   private transactionsRequestSequence = 0;
   private rpcProvider: JsonRpcProvider | null = null;
   private networkSwitchSequence = 0;
 
+  get passwordPolicy(): PasswordPolicyResult {
+    return evaluatePasswordPolicy(this.authPassword, this.authConfirm);
+  }
+
   get activeNetwork() {
     return NETWORKS[this.activeNetworkKey];
+  }
+
+  get welcomeName(): string {
+    return this.profileUsername.trim() || 'Utilisateur';
   }
 
   get snapshotVisible(): boolean {
@@ -184,7 +335,7 @@ export class App implements OnInit, OnDestroy {
     const rate = globalThis.DIGEVRA_CONFIG?.dgvUsdIndicativeRate;
     return typeof rate === 'number' && Number.isFinite(rate) && rate > 0
       ? rate
-      : null;
+      : 0.25;
   }
 
   get dgvUsdEstimatedValue(): string | null {
@@ -199,6 +350,43 @@ export class App implements OnInit, OnDestroy {
       : formatIndicativeDgvUsd(balance, this.dgvUsdIndicativeRate);
   }
 
+  get dgvUsdAmountPresentation(): string | null {
+    const estimated = this.dgvUsdEstimatedValue;
+    if (!estimated) return null;
+    const amount = Number(estimated.replace(/^≈\s*\$/, '').replaceAll(',', ''));
+    if (!Number.isFinite(amount)) return null;
+    return new Intl.NumberFormat('fr-FR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    }).format(amount);
+  }
+
+  get portfolioTotalPresentation(): string {
+    const valuation = calculatePortfolioValuation(this.cryptoAssets.map((asset) => ({
+      asset,
+      balance: this.cryptoBalances[asset.id],
+      priceUsd: asset.coingeckoId
+        ? this.cryptoMarkets[asset.coingeckoId]?.usd ?? null
+        : null
+    })));
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2
+    }).format(valuation.totalUsd);
+  }
+
+  get portfolioTotalIsPartial(): boolean {
+    return calculatePortfolioValuation(this.cryptoAssets.map((asset) => ({
+      asset,
+      balance: this.cryptoBalances[asset.id],
+      priceUsd: asset.coingeckoId
+        ? this.cryptoMarkets[asset.coingeckoId]?.usd ?? null
+        : null
+    }))).isPartial;
+  }
+
   get soldeDgvPresentation(): string {
     const balance = this.rpcConnected && this.soldeDgvDisplay !== '—'
       ? this.soldeDgvDisplay
@@ -206,6 +394,199 @@ export class App implements OnInit, OnDestroy {
         ? this.snapshot?.balanceDgv ?? '—'
         : '—';
     return balance === '—' ? balance : formatDgvBalanceDisplay(balance);
+  }
+
+  get soldeDgvWalletPresentation(): string {
+    const balance = this.rpcConnected && this.soldeDgvDisplay !== '—'
+      ? this.soldeDgvDisplay
+      : this.snapshotVisible
+        ? this.snapshot?.balanceDgv ?? '—'
+        : '—';
+    return balance === '—' ? balance : formatDgvBalanceFixedDisplay(balance);
+  }
+
+  get cryptoBalances(): Readonly<Record<string, string | null>> {
+    const snapshotBalance = this.snapshotVisible ? this.snapshot?.balanceDgv : null;
+    const dgvBalance = this.rpcConnected && this.soldeDgvDisplay !== '—'
+      ? this.soldeDgvWalletPresentation
+      : snapshotBalance
+        ? formatDgvBalanceFixedDisplay(snapshotBalance)
+        : this.balanceLoading
+          ? 'Chargement…'
+          : 'Solde indisponible';
+    return {
+      ...this.cryptoBalancesByAsset,
+      'dgv-digevra': dgvBalance
+    };
+  }
+
+  get selectedSendBalancePresentation(): string {
+    if (!this.selectedSendAsset || this.selectedSendAsset.id === 'dgv-digevra') {
+      return this.soldeDgvWalletPresentation;
+    }
+    return this.cryptoBalances[this.selectedSendAsset.id] ?? 'Solde indisponible';
+  }
+
+  get sendTokenOptions(): readonly CryptoAssetVariant[] {
+    const search = this.sendAssetSearch.trim().toLowerCase();
+    const unique = new Map<string, CryptoAssetVariant>();
+    for (const asset of this.cryptoAssets) {
+      if (!asset.enabled) continue;
+      const key = asset.symbol.toLowerCase();
+      if (!unique.has(key)) unique.set(key, asset);
+    }
+    return [...unique.values()]
+      .filter((asset) => !search ||
+        asset.symbol.toLowerCase().includes(search) ||
+        asset.name.toLowerCase().includes(search))
+      .sort((left, right) =>
+        Number(this.sendTokenHasPositiveBalance(right.symbol)) -
+          Number(this.sendTokenHasPositiveBalance(left.symbol)) ||
+        left.name.localeCompare(right.name)
+      );
+  }
+
+  get sendNetworkOptions(): readonly CryptoAssetVariant[] {
+    const symbol = this.selectedSendAsset?.symbol;
+    return symbol
+      ? this.cryptoAssets.filter((asset) => asset.enabled && asset.symbol === symbol)
+      : [];
+  }
+
+  sendTokenHasPositiveBalance(symbol: string): boolean {
+    if (symbol === 'DGV') return Number(this.soldeDgvDisplay) > 0;
+    return this.cryptoAssets.some((asset) =>
+      asset.symbol === symbol &&
+      Number(this.cryptoBalances[asset.id]) > 0
+    );
+  }
+
+  sendTokenNetworkLabel(symbol: string): string {
+    const networks = [...new Set(this.cryptoAssets
+      .filter((asset) => asset.enabled && asset.symbol === symbol)
+      .map((asset) => asset.networkName))];
+    return networks.length > 1
+      ? `${networks.length} réseaux disponibles`
+      : networks[0] ?? 'Réseau non configuré';
+  }
+
+  sendTokenBalancePresentation(symbol: string): string {
+    if (symbol === 'DGV') {
+      return this.soldeDgvWalletPresentation === '—'
+        ? 'Solde indisponible'
+        : `${this.soldeDgvWalletPresentation} DGV`;
+    }
+    const variants = this.cryptoAssets.filter((asset) => asset.symbol === symbol);
+    const balances = variants.map((asset) => this.cryptoBalances[asset.id]);
+    if (balances.some((balance) => typeof balance !== 'string' ||
+      !/^\d+(?:\.\d+)?$/.test(balance))) {
+      return 'Certaines lectures sont indisponibles';
+    }
+    const total = balances.reduce((sum, balance) => sum + Number(balance), 0);
+    return `${new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 6 }).format(total)} ${symbol}`;
+  }
+
+  sendTokenValuePresentation(symbol: string): string {
+    if (symbol === 'DGV') {
+      return this.dgvUsdAmountPresentation
+        ? `≈ $${this.dgvUsdAmountPresentation} · indicatif`
+        : 'Prix de marché indisponible';
+    }
+    const variants = this.cryptoAssets.filter((asset) => asset.symbol === symbol);
+    let total = 0;
+    let partial = false;
+    for (const asset of variants) {
+      const amountText = this.cryptoBalances[asset.id];
+      if (typeof amountText !== 'string' || !/^\d+(?:\.\d+)?$/.test(amountText)) {
+        partial = true;
+        continue;
+      }
+      const amount = Number(amountText);
+      if (amount === 0) continue;
+      const price = asset.coingeckoId
+        ? this.cryptoMarkets[asset.coingeckoId]?.usd
+        : null;
+      if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) {
+        partial = true;
+        continue;
+      }
+      total += amount * price;
+    }
+    return partial
+      ? `≈ $${total.toFixed(2)} · partiel`
+      : `≈ $${total.toFixed(2)}`;
+  }
+
+  sendAssetValuePresentation(asset: CryptoAssetVariant): string {
+    const balance = this.cryptoBalances[asset.id];
+    if (typeof balance !== 'string' || !/^\d+(?:\.\d+)?$/.test(balance)) {
+      return 'Valorisation indisponible';
+    }
+    const amount = Number(balance);
+    if (amount === 0) return '≈ $0.00';
+    const price = asset.coingeckoId
+      ? this.cryptoMarkets[asset.coingeckoId]?.usd
+      : null;
+    return typeof price === 'number' && Number.isFinite(price) && price > 0
+      ? `≈ $${(amount * price).toFixed(2)}`
+      : 'Valorisation indisponible';
+  }
+
+  choisirTokenEnvoi(asset: CryptoAssetVariant): void {
+    if (this.transactionEnCours) return;
+    this.reinitialiserEtatEnvoi();
+    this.selectedSendAsset = asset;
+    const variants = this.cryptoAssets.filter((item) =>
+      item.enabled && item.symbol === asset.symbol
+    );
+    if (variants.length > 1) {
+      this.panneauTransfert = 'selectionner-reseau';
+      return;
+    }
+    this.choisirReseauEnvoi(asset);
+  }
+
+  choisirReseauEnvoi(asset: CryptoAssetVariant): void {
+    if (this.transactionEnCours) return;
+    this.reinitialiserEtatEnvoi();
+    this.selectedSendAsset = asset;
+    this.ouvrirFormulaireEnvoi();
+  }
+
+  retourSelectionEnvoi(): void {
+    if (this.transactionEnCours) return;
+    this.reinitialiserEtatEnvoi();
+    if (this.selectedSendAsset &&
+      this.cryptoAssets.filter((asset) =>
+        asset.enabled && asset.symbol === this.selectedSendAsset?.symbol
+      ).length > 1) {
+      this.panneauTransfert = 'selectionner-reseau';
+      return;
+    }
+    this.selectedSendAsset = null;
+    this.panneauTransfert = 'selectionner-token';
+  }
+
+  retourSelectionTokens(): void {
+    if (this.transactionEnCours) return;
+    this.reinitialiserEtatEnvoi();
+    this.selectedSendAsset = null;
+    this.panneauTransfert = 'selectionner-token';
+  }
+
+  get sendAddressPlaceholder(): string {
+    switch (this.selectedSendAsset?.networkId) {
+      case 'bitcoin': return 'bc1…';
+      case 'solana': return 'Adresse Solana (Base58)';
+      case 'tron': return 'Adresse TRON (T…)';
+      default: return '0x…';
+    }
+  }
+
+  get selectedSendIsEvm(): boolean {
+    return !!this.selectedSendAsset &&
+      this.selectedSendAsset.id !== 'dgv-digevra' &&
+      this.isEvmTransferAsset(this.selectedSendAsset);
   }
 
   // Libellé basé sur la configuration effective, pas sur une sélection visuelle.
@@ -278,7 +659,9 @@ export class App implements OnInit, OnDestroy {
     return 'Le transfert natif DGV n’est disponible que sur DIGEVRA Local.';
   }
 
-  vueActive: 'wallet' | 'activite' | 'parametres' = 'wallet';
+  vueActive: 'wallet' | 'activite' | 'parametres' | 'nft' | 'asset' = 'wallet';
+  assetRouteActive = false;
+  explorerOpened = false;
 
   walletConnecte = false;
   consultationMode = false;
@@ -286,8 +669,18 @@ export class App implements OnInit, OnDestroy {
   vaultExists = false;
   authPassword = '';
   authConfirm = '';
+  authUsername = '';
+  authPasswordVisible = false;
+  authConfirmVisible = false;
+  profileUsername = '';
+  recoverySaved = false;
   authPhrase = '';
   recoveryPhrase = '';
+  recoveryViewOpen = false;
+  recoveryAuthPassword = '';
+  recoveryVerificationIndex = 0;
+  recoveryVerificationAnswer = '';
+  recoveryVerified = false;
   authError = '';
   authBusy = false;
   vaultUnlocked = false;
@@ -298,6 +691,13 @@ export class App implements OnInit, OnDestroy {
   walletManagerMessage = '';
   walletAccounts: ManagedWallet[] = [];
   multichainAccounts: MultiChainWalletAccount[] = [];
+  readonly cryptoAssets = CRYPTO_ASSETS;
+  cryptoMarkets: Readonly<Record<string, MarketSnapshot>> = {};
+  private cryptoBalancesByAsset: Readonly<Record<string, string | null>> = {};
+  private balancesRequestSequence = 0;
+  cryptoMarketError = '';
+  selectedCryptoAsset: CryptoAssetVariant | null = null;
+  selectedSendAsset: CryptoAssetVariant | null = null;
   selectedWalletId = '';
   walletNameInput = '';
   walletAddressInput = '';
@@ -332,25 +732,40 @@ export class App implements OnInit, OnDestroy {
   dernierBloc = 0;
   reseauEnLigne = false;
 
-  panneauTransfert: 'aucun' | 'envoyer' | 'recevoir' = 'aucun';
+  panneauTransfert: 'aucun' | 'selectionner-token' | 'selectionner-reseau' | 'envoyer' | 'recevoir' = 'aucun';
+  sendAssetSearch = '';
   adresseDestinataire = '';
   montantEnvoi = 0;
+  montantEnvoiTexte = '';
   preparedTransfer: PreparedNativeTransfer | null = null;
-  qrCodeDataUrl = '';
-  messageCopie = '';
+  preparedEvmTransfer: PreparedEvmTransfer | null = null;
   messageTransaction = '';
   messageNavigation = '';
   transactionEnCours = false;
   dernierHashTransaction = '';
-  transactionStatus: 'idle' | 'signing' | 'pending' | 'confirmed' | 'failed' | 'unknown' = 'idle';
+  transactionStatus:
+    | 'idle'
+    | 'estimating'
+    | 'ready'
+    | 'signing'
+    | 'broadcasting'
+    | 'pending'
+    | 'confirmed'
+    | 'failed'
+    | 'cancelled'
+    | 'unknown' = 'idle';
 
   private intervalId: ReturnType<typeof setInterval>;
+  private routerSubscription: Subscription | null = null;
+  private assetActionSubscription: Subscription;
   private transactionVerificationInProgress = false;
+  private transactionFlowSequence = 0;
   private navigationMessageTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private signatureRequestTimeoutId: ReturnType<typeof setTimeout> | null = null;
   private lastSigningActivityAt = 0;
   private readonly signingInactivityTimeoutMs = 30 * 60 * 1000;
   private walletWindow: Window | null = null;
+  private pendingSendRequest = false;
   private demandeTransactionId = '';
   demandeAutorisationSessionId = '';
   sessionAutorisee = false;
@@ -360,10 +775,29 @@ export class App implements OnInit, OnDestroy {
     private networkService: NetworkService,
     private indexerService: IndexerService,
     private snapshotService: SnapshotService,
-    private multichainWalletService: MultiChainWalletService
+    private multichainWalletService: MultiChainWalletService,
+    private multiChainService: MultiChainService,
+    private activeWalletState: ActiveWalletStateService,
+    private transactionEngine: TransactionEngineService,
+    private marketService: MarketService,
+    private router: Router,
+    private assetActions: CryptoAssetActionsService,
+    private assetState: AssetStateService
   ) {
+    this.assetRouteActive = this.router.url.startsWith('/asset/');
+    this.assetActionSubscription = this.assetActions.sendRequested$.subscribe((asset) => {
+      if (this.transactionEnCours) return;
+      this.reinitialiserEtatEnvoi();
+      this.selectedCryptoAsset = asset;
+      this.selectedSendAsset = asset;
+      this.vueActive = 'wallet';
+      this.pendingSendRequest = true;
+      this.ouvrirEnvoi();
+      this.cdr.detectChanges();
+    });
     this.intervalId = setInterval(() => {
       void this.actualiserDonneesReseau();
+      void this.verifierTransactionExterneSuivie();
       this.verrouillerApresInactiviteSignature();
     }, 15000);
     window.addEventListener('pointerdown', this.marquerActiviteSignature);
@@ -372,8 +806,10 @@ export class App implements OnInit, OnDestroy {
   }
 
   ngOnInit() {
-    void this.changerReseau('digevra-local');
-    void this.chargerSnapshotsPublics();
+    const preferences = readDigevraAppPreferences(localStorage);
+    this.activeNetworkKey = preferences.networkKey;
+    this.soldeMasque = preferences.balanceHidden;
+    this.activeWalletState.ensurePrimarySelectionRestored();
     window.addEventListener(
       'message',
       this.recevoirMessageWallet
@@ -393,6 +829,11 @@ export class App implements OnInit, OnDestroy {
 
     this.vaultExists = !!localStorage.getItem(this.vaultKey);
     this.authMode = 'welcome';
+    const profile = readDigevraUserProfile(localStorage);
+    if (profile) {
+      this.profileUsername = profile.username;
+      this.recoverySaved = profile.recoverySaved;
+    }
     const adresseSauvegardee = localStorage.getItem(
       'digevra_connected_address'
     );
@@ -409,7 +850,8 @@ export class App implements OnInit, OnDestroy {
       this.sessionWallet = null;
       this.sessionAddress = '';
       this.vaultUnlocked = false;
-      this.consultationMode = true;
+      this.consultationMode = !this.vaultExists;
+      if (this.vaultExists) this.authMode = 'unlock';
       this.authMode = 'unlock';
       try {
         const accounts = readStoredWalletAccounts(localStorage);
@@ -432,6 +874,193 @@ export class App implements OnInit, OnDestroy {
       }
       void this.chargerWallet();
     }
+
+    this.syncNavigation(this.router.url);
+    this.routerSubscription = this.router.events.subscribe((event) => {
+      if (event instanceof NavigationEnd) {
+        this.syncNavigation(event.urlAfterRedirects);
+        this.cdr.detectChanges();
+      }
+    });
+    if (this.vueActive === 'activite') {
+      void this.chargerHistorique(this.transactionsPage);
+    }
+
+    void this.changerReseau(this.activeNetworkKey).then(() => {
+      void this.chargerSnapshotsPublics();
+      void this.chargerMarchesCrypto();
+    });
+  }
+
+  private async chargerMarchesCrypto(): Promise<void> {
+    const requestId = ++this.balancesRequestSequence;
+    const walletId = this.selectedWalletId ||
+      this.activeWalletState.ensurePrimarySelectionRestored() ||
+      PRIMARY_WALLET_ID;
+    const ids = [...new Set(this.cryptoAssets
+      .map((asset) => asset.coingeckoId)
+      .filter((id): id is string => !!id))];
+    const marketRequest = this.marketService.getSnapshots(ids).then(
+      (markets) => {
+        if (requestId === this.balancesRequestSequence) {
+          this.cryptoMarkets = markets;
+          this.cryptoMarketError = '';
+        }
+      },
+      (error: unknown) => {
+        if (requestId === this.balancesRequestSequence) {
+          this.cryptoMarketError = error instanceof Error
+            ? error.message
+            : 'Les prix du marché sont indisponibles.';
+        }
+      }
+    );
+
+    const assets = this.cryptoAssets.filter((asset) =>
+      asset.enabled && asset.id !== 'dgv-digevra'
+    );
+    const balances: Record<string, string | null> = {
+      ...this.cryptoBalancesByAsset
+    };
+    for (const asset of assets) {
+      const cached = this.assetState.getBalance(walletId, asset.id);
+      balances[asset.id] = cached?.state === 'confirmed'
+        ? cached.balance
+        : 'Chargement…';
+      this.assetState.setBalance({
+        assetId: asset.id,
+        walletId,
+        networkId: asset.networkId,
+        balance: cached?.balance ?? '',
+        state: 'loading',
+        updatedAt: Date.now()
+      });
+    }
+    this.cryptoBalancesByAsset = balances;
+
+    let nextAsset = 0;
+    const worker = async (): Promise<void> => {
+      while (nextAsset < assets.length) {
+        const asset = assets[nextAsset];
+        nextAsset += 1;
+        if (requestId !== this.balancesRequestSequence) return;
+
+        const networkId = BALANCE_NETWORKS.find((id) => id === asset.networkId);
+        const account = this.multichainAccounts.find((item) =>
+          item.walletId === walletId && item.networkId === asset.networkId
+        );
+        const address = account?.address ??
+          this.activeWalletState.resolveAddress(asset.networkId);
+        let failure = '';
+        let value: string | null = null;
+        if (!networkId) {
+          failure = 'Aucun lecteur de solde n’est configuré pour ce réseau.';
+        } else if (!address) {
+          failure = 'Aucune adresse compatible n’est enregistrée pour ce réseau.';
+        } else if (!this.multiChainService.hasBalanceEndpoint(networkId)) {
+          failure = 'Le fournisseur de données de ce réseau est indisponible.';
+        } else {
+          try {
+            value = asset.standard === 'native'
+              ? await this.multiChainService.getNativeBalance(networkId, address)
+              : await this.multiChainService.getTokenBalance(
+                  networkId,
+                  address,
+                  this.tokenConfigForBalance(asset)
+                );
+          } catch (error) {
+            if (isDevMode()) console.warn(`[DIGEVRA] Solde ${asset.symbol}`, error);
+            failure = 'Lecture du solde temporairement indisponible.';
+          }
+        }
+
+        if (requestId !== this.balancesRequestSequence) return;
+        if (value !== null) {
+          balances[asset.id] = value;
+          this.assetState.setBalance({
+            assetId: asset.id,
+            walletId,
+            networkId: asset.networkId,
+            balance: value,
+            state: 'confirmed',
+            updatedAt: Date.now()
+          });
+        } else {
+          const message = failure || 'Impossible de lire le solde depuis le réseau.';
+          const previous = this.assetState.getBalance(walletId, asset.id);
+          const hasVerifiedCache = !!previous?.balance &&
+            previous.state === 'loading';
+          balances[asset.id] = `Solde indisponible · ${message}`;
+          this.assetState.setBalance({
+            assetId: asset.id,
+            walletId,
+            networkId: asset.networkId,
+            balance: hasVerifiedCache && previous ? previous.balance : '',
+            state: hasVerifiedCache ? 'stale' : 'unavailable',
+            updatedAt: Date.now(),
+            message
+          });
+        }
+        this.cryptoBalancesByAsset = { ...balances };
+        this.cdr.detectChanges();
+      }
+    };
+    const workers = Array.from(
+      { length: Math.min(4, assets.length) },
+      () => worker()
+    );
+    await Promise.all([marketRequest, ...workers]);
+  }
+
+  private tokenConfigForBalance(asset: CryptoAssetVariant): TokenConfig {
+    if (
+      !asset.contractAddress ||
+      (asset.standard !== 'erc20' && asset.standard !== 'bep20' &&
+        asset.standard !== 'trc20' && asset.standard !== 'spl')
+    ) {
+      throw new Error(`Contrat ou mint vérifié absent pour ${asset.symbol}.`);
+    }
+    return {
+      id: asset.id,
+      name: asset.name,
+      symbol: asset.symbol,
+      address: asset.contractAddress,
+      decimals: asset.decimals,
+      standard: asset.standard,
+      logoText: asset.symbol
+    };
+  }
+
+  ouvrirCryptoAsset(asset: CryptoAssetVariant): void {
+    this.selectedCryptoAsset = asset;
+    this.vueActive = 'asset';
+    void this.router.navigate(['/asset', asset.networkId, asset.id]);
+  }
+
+  cryptoReceiveAddress(asset: CryptoAssetVariant): string | null {
+    this.activeWalletState.ensurePrimarySelectionRestored();
+    const storedAddress = this.activeWalletState.resolveAddress(asset.networkId);
+    if (storedAddress) return storedAddress;
+
+    const selectedWalletId = this.activeWalletState.selectedWalletId || this.selectedWalletId;
+    const accountAddress = this.multichainAccounts.find((account) =>
+      account.walletId === selectedWalletId && account.networkId === asset.networkId
+    )?.address;
+    if (accountAddress) return accountAddress;
+
+    if (asset.networkId === 'digevra') return this.adresseWallet || null;
+    if (this.activeWalletState.evmNetworks.has(asset.networkId) &&
+      isAddress(this.adresseWallet)) {
+      return this.adresseWallet;
+    }
+    return null;
+  }
+
+  readonly resolveCryptoReceiveAddress = (asset: CryptoAssetVariant): string | null =>
+    this.cryptoReceiveAddress(asset);
+
+  get receiveNetworkConfigurations() {
+    return this.multiChainService.networks;
   }
 
   private async chargerSnapshotsPublics(): Promise<void> {
@@ -619,7 +1248,10 @@ export class App implements OnInit, OnDestroy {
 
     const requestId = ++this.networkSwitchSequence;
     const config = NETWORKS[networkKey];
-    if (networkKey !== this.activeNetworkKey) {
+    const previousNetworkKey = this.activeNetworkKey;
+    this.activeNetworkKey = networkKey;
+    localStorage.setItem(DIGEVRA_ACTIVE_NETWORK_STORAGE_KEY, networkKey);
+    if (networkKey !== previousNetworkKey) {
       this.snapshot = null;
       this.snapshotIsStale = true;
       this.snapshotWarning = '';
@@ -751,49 +1383,145 @@ export class App implements OnInit, OnDestroy {
     this.authError = '';
     this.authPassword = '';
     this.authConfirm = '';
+    this.authUsername = '';
+    this.authPasswordVisible = false;
+    this.authConfirmVisible = false;
     this.authPhrase = '';
   }
 
   async creerPortefeuille() {
     if (this.authBusy) return;
     if (this.vaultExists) { this.authError = 'Un coffre existe déjà sur cet appareil. Sauvegardez-le avant de le remplacer.'; return; }
-    if (this.authPassword.length < 12 || this.authPassword !== this.authConfirm) {
-      this.authError = 'Utilisez au moins 12 caractères et confirmez le mot de passe.'; return;
+    const username = this.authUsername.trim();
+    if (!username || username.length > 64) {
+      this.authError = 'Saisissez un nom d’utilisateur de 1 à 64 caractères.';
+      return;
+    }
+    if (!this.passwordPolicy.valid) {
+      this.authError = 'Le mot de passe doit contenir au moins 8 caractères, une lettre et un chiffre, et correspondre à sa confirmation.';
+      return;
     }
     this.authBusy = true;
     try {
       const wallet = Wallet.createRandom();
       const encrypted = await wallet.encrypt(this.authPassword);
       localStorage.setItem(this.vaultKey, encrypted);
-      this.recoveryPhrase = wallet.mnemonic?.phrase ?? '';
+      this.profileUsername = username;
+      this.recoverySaved = false;
+      localStorage.setItem(DIGEVRA_PROFILE_STORAGE_KEY, JSON.stringify({
+        username,
+        selectedWalletId: PRIMARY_WALLET_ID,
+        recoverySaved: false
+      }));
+      this.recoveryPhrase = '';
       this.vaultExists = true;
-      this.authPassword = this.authConfirm = '';
+      this.authPassword = this.authConfirm = this.authUsername = '';
+      this.authPasswordVisible = false;
+      this.authConfirmVisible = false;
       this.recoveryAcknowledged = false;
       this.authError = '';
+      this.walletConnecte = true;
+      this.consultationMode = false;
+      this.vaultUnlocked = false;
+      this.choisirAuth('unlock');
       // Ne pas déverrouiller avant confirmation explicite de sauvegarde.
     } catch { this.authError = 'Création impossible. Vérifiez votre navigateur.'; }
     finally { this.authBusy = false; this.cdr.detectChanges(); }
   }
 
-  confirmerSauvegarde() {
-    if (!this.recoveryPhrase || !this.recoveryAcknowledged) return;
+  async ouvrirPhraseRecuperation(): Promise<void> {
+    if (!this.vaultUnlocked || !this.vaultExists) {
+      this.walletManagerError = 'Déverrouillez le portefeuille avant de consulter sa phrase de récupération.';
+      return;
+    }
+    this.recoveryViewOpen = true;
+    this.recoveryAuthPassword = '';
     this.recoveryPhrase = '';
-    this.choisirAuth('unlock');
+    this.recoveryVerified = false;
+  }
+
+  async authentifierPhraseRecuperation(): Promise<void> {
+    if (!this.recoveryAuthPassword) return;
+    try {
+      const encrypted = localStorage.getItem(this.vaultKey);
+      if (!encrypted) throw new Error('Coffre introuvable.');
+      const wallet = await Wallet.fromEncryptedJson(encrypted, this.recoveryAuthPassword);
+      if (
+        !('mnemonic' in wallet) ||
+        !wallet.mnemonic?.phrase
+      ) {
+        throw new Error('Ce portefeuille a été importé avec une clé privée uniquement. Il ne possède aucune phrase de récupération à afficher.');
+      }
+      this.recoveryPhrase = wallet.mnemonic.phrase;
+      this.recoveryAuthPassword = '';
+      const words = this.recoveryPhrase.split(/\s+/);
+      this.recoveryVerificationIndex = words.length >= 12 ? 2 : 0;
+      this.recoveryVerified = false;
+    } catch (error) {
+      this.recoveryPhrase = '';
+      this.walletManagerError = error instanceof Error
+        ? error.message
+        : 'Réauthentification impossible.';
+    } finally {
+      this.cdr.detectChanges();
+    }
+  }
+
+  verifierMotRecuperation(answer: string): void {
+    if (!this.recoveryPhrase) return;
+    const words = this.recoveryPhrase.split(/\s+/);
+    this.recoveryVerified = words[this.recoveryVerificationIndex]?.toLowerCase()
+      === answer.trim().toLowerCase();
+  }
+
+  confirmerSauvegarde(): void {
+    if (!this.recoveryPhrase || !this.recoveryAcknowledged || !this.recoveryVerified) {
+      this.walletManagerError = 'La phrase doit être vérifiée avant confirmation.';
+      return;
+    }
+    this.recoverySaved = true;
+    const profile = readDigevraUserProfile(localStorage);
+    localStorage.setItem(DIGEVRA_PROFILE_STORAGE_KEY, JSON.stringify({
+      username: profile?.username ?? this.profileUsername,
+      selectedWalletId: this.selectedWalletId,
+      recoverySaved: true
+    }));
+    this.fermerPhraseRecuperation();
+  }
+
+  fermerPhraseRecuperation(): void {
+    this.recoveryViewOpen = false;
+    this.recoveryAuthPassword = '';
+    this.recoveryVerificationAnswer = '';
+    this.recoveryVerificationIndex = 0;
+    this.recoveryVerified = false;
+    this.recoveryAcknowledged = false;
+    this.recoveryPhrase = '';
   }
 
   async importerPortefeuille() {
     if (this.authBusy) return;
     if (this.vaultExists) { this.authError = 'Un coffre existe déjà. La restauration écraserait le coffre local : exportez-le et effacez-le manuellement avant import.'; return; }
-    if (this.authPassword.length < 12 || this.authPassword !== this.authConfirm) {
-      this.authError = 'Mot de passe de 12 caractères minimum et confirmation identique requis.'; return;
+    if (!this.passwordPolicy.valid) {
+      this.authError = 'Le mot de passe doit contenir au moins 8 caractères, une lettre et un chiffre, et correspondre à sa confirmation.';
+      return;
     }
     this.authBusy = true;
     try {
       const wallet = Wallet.fromPhrase(this.authPhrase.trim().replace(/\s+/g, ' '));
       const encrypted = await wallet.encrypt(this.authPassword);
       localStorage.setItem(this.vaultKey, encrypted);
+      this.profileUsername = 'Utilisateur';
+      this.recoverySaved = false;
+      localStorage.setItem(DIGEVRA_PROFILE_STORAGE_KEY, JSON.stringify({
+        username: 'Utilisateur',
+        selectedWalletId: PRIMARY_WALLET_ID,
+        recoverySaved: false
+      }));
       this.vaultExists = true;
-      this.authPhrase = this.authPassword = this.authConfirm = '';
+      this.authPhrase = this.authPassword = this.authConfirm = this.authUsername = '';
+      this.authPasswordVisible = false;
+      this.authConfirmVisible = false;
       this.choisirAuth('unlock');
     } catch { this.authError = 'Phrase de récupération invalide ou import impossible.'; }
     finally { this.authBusy = false; this.cdr.detectChanges(); }
@@ -886,6 +1614,11 @@ export class App implements OnInit, OnDestroy {
       this.resetTransactionHistory();
       this.chargerWallet();
       void this.chargerSoldePortefeuilles();
+      void this.chargerMarchesCrypto();
+      if (this.pendingSendRequest) {
+        this.pendingSendRequest = false;
+        this.ouvrirEnvoi();
+      }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : '';
       const detailedError = [
@@ -985,6 +1718,7 @@ export class App implements OnInit, OnDestroy {
 
     await this.chargerWallet();
     await this.chargerSoldePortefeuilles();
+    await this.chargerMarchesCrypto();
   }
 
   async chargerSoldePortefeuilles(): Promise<void> {
@@ -1075,6 +1809,28 @@ export class App implements OnInit, OnDestroy {
       ));
     }
     this.multichainAccounts = accounts;
+    try {
+      localStorage.setItem(
+        'digevra_multichain_public_accounts_v1',
+        JSON.stringify(accounts.map((account) => ({
+          id: account.id,
+          walletId: account.walletId,
+          walletName: account.walletName,
+          networkId: account.networkId,
+          networkName: account.networkName,
+          address: account.address,
+          source: account.source,
+          derivationPath: account.derivationPath,
+          keyAvailable: account.keyAvailable,
+          canSign: account.canSign
+        })))
+      );
+    } catch (error) {
+      this.walletManagerError = error instanceof Error
+        ? `Adresses publiques non mises en cache pour le retour après actualisation : ${error.message}`
+        : 'Adresses publiques non mises en cache pour le retour après actualisation.';
+    }
+    void this.chargerMarchesCrypto();
   }
 
   async copierAdressePortefeuille(account: ManagedWallet): Promise<void> {
@@ -1084,6 +1840,31 @@ export class App implements OnInit, OnDestroy {
       this.walletManagerError = '';
     } catch {
       this.walletManagerError = 'Impossible de copier l’adresse sur cet appareil.';
+    }
+  }
+
+  modifierNomUtilisateur(username: string): boolean {
+    const normalized = username.trim().slice(0, 64);
+    if (!normalized) {
+      this.walletManagerError = 'Le nom d’utilisateur est obligatoire.';
+      return false;
+    }
+    const existing = readDigevraUserProfile(localStorage);
+    const profile: DigevraUserProfile = {
+      username: normalized,
+      selectedWalletId: existing?.selectedWalletId ?? this.selectedWalletId,
+      recoverySaved: existing?.recoverySaved ?? this.recoverySaved
+    };
+    try {
+      localStorage.setItem(DIGEVRA_PROFILE_STORAGE_KEY, JSON.stringify(profile));
+      this.profileUsername = normalized;
+      this.recoverySaved = profile.recoverySaved;
+      this.walletManagerError = '';
+      this.walletManagerMessage = 'Nom d’utilisateur enregistré.';
+      return true;
+    } catch {
+      this.walletManagerError = 'Impossible d’enregistrer le nom d’utilisateur sur cet appareil.';
+      return false;
     }
   }
 
@@ -1443,6 +2224,8 @@ export class App implements OnInit, OnDestroy {
     this.walletMnemonicStartIndex = 0;
     this.rpcProvider?.destroy();
     this.rpcProvider = null;
+    this.routerSubscription?.unsubscribe();
+    this.assetActionSubscription.unsubscribe();
   }
 
   recevoirMessageWallet = (
@@ -1713,42 +2496,43 @@ export class App implements OnInit, OnDestroy {
     this.fermerTransfert();
   }
 
-  async ouvrirReception() {
-    if (!this.walletConnecte) {
+  async ouvrirReception(asset?: CryptoAssetVariant) {
+    if (asset) this.selectedCryptoAsset = asset;
+    const selectedAsset = this.selectedCryptoAsset ??
+      this.cryptoAssets.find((item) => item.id === 'dgv-digevra') ??
+      null;
+    if (!selectedAsset) return;
+    this.selectedCryptoAsset = selectedAsset;
+    if (!this.cryptoReceiveAddress(selectedAsset) && !this.walletConnecte) {
       this.ouvrirWallet();
       return;
     }
-
     this.panneauTransfert = 'recevoir';
-    this.messageCopie = '';
     this.messageTransaction = '';
+  }
 
-    try {
-      const QRCode = await import('qrcode');
-      this.qrCodeDataUrl = await QRCode.default.toDataURL(
-        this.adresseWallet,
-        {
-          width: 240,
-          margin: 2
-        }
-      );
-      this.cdr.detectChanges();
-    } catch (error) {
-      console.error(
-        'Erreur génération QR DIGEVRA :',
-        error
-      );
-      this.qrCodeDataUrl = '';
-      this.messageTransaction =
-        'Impossible de générer le QR code pour cette adresse.';
-      this.cdr.detectChanges();
-    }
+  ouvrirEnvoiDepuisAccueil(): void {
+    if (this.transactionEnCours) return;
+    this.reinitialiserEtatEnvoi();
+    this.selectedSendAsset = null;
+    this.ouvrirEnvoi();
   }
 
   ouvrirEnvoi() {
     if (!this.walletConnecte) {
+      this.pendingSendRequest = true;
       this.ouvrirWallet();
       return;
+    }
+
+    if (!this.recoverySaved) {
+      const primaryKind = this.selectedWallet?.kind;
+      if (primaryKind === 'mnemonic' || primaryKind === 'primary') {
+        this.messageTransaction = 'Sauvegardez et vérifiez la phrase de récupération avant le premier envoi.';
+        this.ouvrirParametres();
+        void this.ouvrirPhraseRecuperation();
+        return;
+      }
     }
 
     if (this.activeWalletReadOnly) {
@@ -1756,18 +2540,59 @@ export class App implements OnInit, OnDestroy {
       return;
     }
 
-    this.panneauTransfert = 'envoyer';
-    this.messageTransaction = '';
-    this.restaurerTransactionSuivie(this.adresseWallet);
-    this.preparedTransfer = null;
-    if (this.transactionUnavailableReason) {
-      this.messageTransaction = this.transactionUnavailableReason;
+    if (!this.selectedSendAsset) {
+      this.sendAssetSearch = '';
+      this.panneauTransfert = 'selectionner-token';
+      this.messageTransaction = '';
+      return;
     }
+    this.ouvrirFormulaireEnvoi();
+  }
+
+  private ouvrirFormulaireEnvoi(): void {
+    if (this.transactionEnCours) return;
+    const externalEvm = !!this.selectedSendAsset &&
+      this.selectedSendAsset.id !== 'dgv-digevra' &&
+      this.isEvmTransferAsset(this.selectedSendAsset);
+    const sendLimit = this.selectedSendAsset &&
+      this.selectedSendAsset.id !== 'dgv-digevra' &&
+      !externalEvm
+      ? `Le moteur d’envoi sécurisé n’est pas encore activé pour ${this.selectedSendAsset.symbol} sur ${this.selectedSendAsset.networkName}. Aucun secret ni aucune transaction n’a été transmis.`
+      : '';
+    this.reinitialiserEtatEnvoi();
+    this.adresseDestinataire = '';
+    this.montantEnvoi = 0;
+    this.montantEnvoiTexte = '';
+    this.preparedTransfer = null;
+    this.preparedEvmTransfer = null;
+    this.messageTransaction = sendLimit;
+    this.panneauTransfert = 'envoyer';
   }
 
   invaliderPreparationTransfert() {
+    if (this.transactionEnCours ||
+      this.transactionStatus === 'pending' ||
+      this.transactionStatus === 'broadcasting') return;
+    this.reinitialiserEtatEnvoi(false);
+  }
+
+  private reinitialiserEtatEnvoi(resetFields = true): number {
+    const sequence = ++this.transactionFlowSequence;
+    if (this.transactionStatus === 'estimating') {
+      this.transactionEnCours = false;
+    }
     this.preparedTransfer = null;
+    this.preparedEvmTransfer = null;
+    this.dernierHashTransaction = '';
+    this.transactionStatus = 'idle';
     this.messageTransaction = '';
+    this.demandeTransactionId = '';
+    if (resetFields) {
+      this.adresseDestinataire = '';
+      this.montantEnvoi = 0;
+      this.montantEnvoiTexte = '';
+    }
+    return sequence;
   }
 
   formatDgvWei(amount: bigint): string {
@@ -1775,22 +2600,34 @@ export class App implements OnInit, OnDestroy {
   }
 
   fermerTransfert() {
-    if (this.transactionEnCours) {
+    if (this.transactionEnCours && this.transactionStatus !== 'estimating') {
       return;
     }
 
+    this.reinitialiserEtatEnvoi();
     this.panneauTransfert = 'aucun';
-    this.adresseDestinataire = '';
-    this.montantEnvoi = 0;
-    this.preparedTransfer = null;
-    this.messageTransaction = '';
-    this.qrCodeDataUrl = '';
-    this.messageCopie = '';
-    this.demandeTransactionId = '';
   }
 
   async preparerEnvoi(): Promise<void> {
     if (this.transactionEnCours) {
+      return;
+    }
+    if (this.selectedSendAsset && this.selectedSendAsset.id !== 'dgv-digevra') {
+      if (!this.isEvmTransferAsset(this.selectedSendAsset)) {
+        const preparation = this.transactionEngine.prepare(
+          this.selectedSendAsset,
+          this.adresseDestinataire,
+          this.montantEnvoi.toString()
+        );
+        this.messageTransaction = preparation.state === 'blocked'
+          ? preparation.reason
+          : 'La préparation de ce réseau doit être vérifiée avant tout envoi.';
+        this.preparedTransfer = null;
+        this.preparedEvmTransfer = null;
+        this.transactionStatus = 'failed';
+        return;
+      }
+      await this.preparerEnvoiEvm(this.selectedSendAsset);
       return;
     }
     if (this.transactionStatus === 'pending') {
@@ -1799,30 +2636,35 @@ export class App implements OnInit, OnDestroy {
       return;
     }
 
-    this.transactionStatus = 'idle';
     this.preparedTransfer = null;
+    this.preparedEvmTransfer = null;
     if (this.modeDemonstration) {
+      this.transactionStatus = 'failed';
       this.messageTransaction =
         'Envoi désactivé : un RPC et un indexeur HTTPS doivent être configurés.';
       return;
     }
 
     if (!isAddress(this.adresseDestinataire)) {
+      this.transactionStatus = 'failed';
       this.messageTransaction = 'Adresse destinataire invalide.';
       return;
     }
 
     if (!Number.isFinite(this.montantEnvoi) || this.montantEnvoi <= 0) {
+      this.transactionStatus = 'failed';
       this.messageTransaction = 'Montant invalide.';
       return;
     }
 
     if (this.montantEnvoi > 10) {
+      this.transactionStatus = 'failed';
       this.messageTransaction = 'Maximum autorisé : 10 DGV par transaction.';
       return;
     }
 
     if (!this.walletConnecte || !this.adresseWallet) {
+      this.transactionStatus = 'failed';
       this.messageTransaction = 'Le portefeuille doit être connecté.';
       return;
     }
@@ -1831,30 +2673,258 @@ export class App implements OnInit, OnDestroy {
       !this.unlockedWallet ||
       this.unlockedWallet.address.toLowerCase() !== this.adresseWallet.toLowerCase()
     ) {
+      this.transactionStatus = 'failed';
       this.messageTransaction =
         'Déverrouillez localement le portefeuille qui détient les DGV. Une clé de session ne peut pas signer pour cette adresse.';
       return;
     }
 
     if (!this.rpcProvider || !this.rpcConnected) {
+      this.transactionStatus = 'failed';
       this.messageTransaction =
         'La connexion RPC du réseau actif n’est pas vérifiée.';
       return;
     }
 
+    const flowSequence = this.transactionFlowSequence;
+    this.transactionStatus = 'estimating';
+    this.transactionEnCours = true;
     try {
-      this.preparedTransfer = await this.creerPreparationTransfert();
+      const prepared = await this.creerPreparationTransfert();
+      if (flowSequence !== this.transactionFlowSequence) return;
+      this.preparedTransfer = prepared;
+      this.transactionStatus = 'ready';
       this.messageTransaction = 'Transfert vérifié. Vérifiez le récapitulatif avant de confirmer.';
     } catch (error) {
-      this.messageTransaction = error instanceof Error
-        ? error.message
-        : 'Impossible de vérifier les prérequis transactionnels.';
+      if (flowSequence === this.transactionFlowSequence) {
+        this.transactionStatus = 'failed';
+        this.messageTransaction = error instanceof Error
+          ? error.message
+          : 'Impossible de vérifier les prérequis transactionnels.';
+      }
     } finally {
-      this.cdr.detectChanges();
+      if (flowSequence === this.transactionFlowSequence) {
+        this.transactionEnCours = false;
+        this.cdr.detectChanges();
+      }
     }
   }
 
-  private async creerPreparationTransfert(): Promise<PreparedNativeTransfer> {
+  private isEvmTransferAsset(asset: CryptoAssetVariant): boolean {
+    return ['ethereum', 'bnb-smart-chain', 'arbitrum', 'base', 'optimism', 'polygon']
+      .includes(asset.networkId) &&
+      (asset.standard === 'native' ||
+        asset.standard === 'erc20' ||
+        asset.standard === 'bep20');
+  }
+
+  private async preparerEnvoiEvm(asset: CryptoAssetVariant): Promise<void> {
+    const flowSequence = this.transactionFlowSequence;
+    const fail = (message: string): void => {
+      if (flowSequence !== this.transactionFlowSequence) return;
+      this.transactionStatus = 'failed';
+      this.messageTransaction = message;
+    };
+    this.preparedTransfer = null;
+    this.preparedEvmTransfer = null;
+    this.transactionStatus = 'estimating';
+    if (this.modeDemonstration) {
+      fail('Envoi désactivé dans ce mode de déploiement.');
+      return;
+    }
+    if (!this.walletConnecte || !this.adresseWallet) {
+      fail('Connectez puis déverrouillez le portefeuille local pour préparer cet envoi.');
+      return;
+    }
+    if (this.activeWalletReadOnly || !this.unlockedWallet) {
+      fail('Un compte en lecture seule ou verrouillé ne peut pas signer. Déverrouillez le compte source dans DIGEVRA.');
+      return;
+    }
+    const signer = this.unlockedWallet;
+    const senderAddress = this.activeWalletState.resolveAddress(asset.networkId);
+    if (!senderAddress || senderAddress.toLowerCase() !== signer.address.toLowerCase() ||
+      senderAddress.toLowerCase() !== this.adresseWallet.toLowerCase()) {
+      fail('La clé déverrouillée ne correspond pas au compte EVM actif. Aucun compte n’a été généré ni changé.');
+      return;
+    }
+    const amountText = this.montantEnvoiTexte.trim();
+    if (!amountText) {
+      fail('Saisissez un montant valide.');
+      return;
+    }
+    const network = MULTICHAIN_NETWORK_BY_ID[asset.networkId];
+    let previous: TrackedExternalTransaction | null;
+    try {
+      previous = readExternalTransaction(
+        localStorage,
+        asset.networkId,
+        network.chainId ?? -1,
+        senderAddress
+      );
+    } catch (error) {
+      if (flowSequence === this.transactionFlowSequence) {
+        this.transactionStatus = 'unknown';
+        this.messageTransaction = error instanceof Error
+          ? error.message
+          : 'Le suivi local de la transaction ne peut pas être vérifié.';
+      }
+      return;
+    }
+    if (previous?.status === 'pending') {
+      this.transactionStatus = 'pending';
+      this.dernierHashTransaction = previous.hash;
+      this.messageTransaction =
+        `La transaction ${previous.hash} est en attente de confirmation. Ne la diffusez pas une seconde fois.`;
+      return;
+    }
+
+    this.transactionEnCours = true;
+    this.messageTransaction = `Vérification du réseau, du solde et des frais sur ${asset.networkName}…`;
+    const capturedRecipient = this.adresseDestinataire;
+    try {
+      const prepared = await this.transactionEngine.prepareEvm(
+        asset,
+        senderAddress,
+        capturedRecipient,
+        amountText
+      );
+      if (flowSequence !== this.transactionFlowSequence) return;
+      if (
+        this.selectedSendAsset?.id !== asset.id ||
+        this.adresseDestinataire !== capturedRecipient ||
+        this.montantEnvoiTexte.trim() !== amountText ||
+        this.unlockedWallet !== signer ||
+        this.activeWalletState.resolveAddress(asset.networkId)?.toLowerCase() !== senderAddress.toLowerCase()
+      ) {
+        throw new Error('Le compte, le réseau ou le formulaire a changé pendant la préparation.');
+      }
+      this.preparedEvmTransfer = prepared;
+      this.transactionStatus = 'ready';
+      this.messageTransaction = 'Frais et fonds vérifiés. Examinez le récapitulatif puis confirmez pour signer.';
+    } catch (error) {
+      if (flowSequence === this.transactionFlowSequence) {
+        this.transactionStatus = 'failed';
+        this.messageTransaction = error instanceof Error
+          ? error.message
+          : 'La préparation EVM a échoué.';
+      }
+    } finally {
+      if (flowSequence === this.transactionFlowSequence) {
+        this.transactionEnCours = false;
+        this.cdr.detectChanges();
+      }
+    }
+  }
+
+  private saveExternalTransaction(
+    prepared: PreparedEvmTransfer,
+    hash: string,
+    status: 'pending' | 'confirmed' | 'failed',
+    blockNumber?: number
+  ): void {
+    saveExternalTransaction(localStorage, {
+      schemaVersion: 1,
+      networkId: prepared.networkId,
+      chainId: prepared.chainId,
+      sender: prepared.sender,
+      recipient: prepared.recipient,
+      assetId: prepared.assetId,
+      symbol: prepared.symbol,
+      amount: prepared.amountText,
+      hash: hash.toLowerCase(),
+      status,
+      updatedAt: new Date().toISOString(),
+      ...(blockNumber !== undefined ? { blockNumber } : {})
+    });
+  }
+
+  private restaurerTransactionEvmSuivie(asset: CryptoAssetVariant): void {
+    const network = MULTICHAIN_NETWORK_BY_ID[asset.networkId];
+    const address = this.activeWalletState.resolveAddress(asset.networkId);
+    if (!network.chainId || !address || !isAddress(address)) return;
+    try {
+      const transaction = readExternalTransaction(
+        localStorage,
+        asset.networkId,
+        network.chainId,
+        address
+      );
+      if (!transaction || transaction.status !== 'pending') return;
+      this.dernierHashTransaction = transaction.hash;
+      this.transactionStatus = 'pending';
+      this.messageTransaction =
+        `Transaction ${transaction.hash} en attente de confirmation. Le statut sera revérifié; ne renvoyez pas le transfert.`;
+      void this.verifierTransactionExterneSuivie();
+    } catch (error) {
+      this.transactionStatus = 'unknown';
+      this.messageTransaction = error instanceof Error
+        ? error.message
+        : 'Le suivi local de la transaction externe est invalide.';
+    }
+  }
+
+  private async verifierTransactionExterneSuivie(): Promise<void> {
+    const asset = this.selectedSendAsset;
+    if (!asset || !this.isEvmTransferAsset(asset) || this.transactionVerificationInProgress) return;
+    const flowSequence = this.transactionFlowSequence;
+    const assetId = asset.id;
+    const isCurrentFlow = () =>
+      flowSequence === this.transactionFlowSequence &&
+      this.panneauTransfert === 'envoyer' &&
+      this.selectedSendAsset?.id === assetId;
+    const network = MULTICHAIN_NETWORK_BY_ID[asset.networkId];
+    const address = this.activeWalletState.resolveAddress(asset.networkId);
+    if (!network.chainId || !address || !isAddress(address)) return;
+    let transaction: TrackedExternalTransaction | null;
+    try {
+      transaction = readExternalTransaction(
+        localStorage,
+        asset.networkId,
+        network.chainId,
+        address
+      );
+    } catch (error) {
+      this.transactionStatus = 'unknown';
+      this.messageTransaction = error instanceof Error
+        ? error.message
+        : 'Le suivi local de la transaction externe est illisible.';
+      return;
+    }
+    if (!transaction || transaction.status !== 'pending') return;
+
+    this.transactionVerificationInProgress = true;
+    try {
+      const result = await this.transactionEngine.getEvmConfirmation(
+        { networkId: transaction.networkId, chainId: transaction.chainId },
+        transaction.hash
+      );
+      if (result.status !== 'pending') {
+        saveExternalTransaction(localStorage, {
+          ...transaction,
+          status: result.status,
+          updatedAt: new Date().toISOString(),
+          ...(result.blockNumber !== undefined ? { blockNumber: result.blockNumber } : {})
+        });
+        if (isCurrentFlow()) {
+          this.transactionStatus = result.status;
+          this.dernierHashTransaction = result.hash;
+          this.messageTransaction = result.status === 'confirmed'
+            ? `Transaction confirmée avec succès ! · ${result.hash}`
+            : `La transaction ${result.hash} a échoué sur ${asset.networkName}.`;
+          if (result.status === 'confirmed') await this.chargerSoldePortefeuilles();
+        }
+      }
+    } catch (error) {
+      if (isDevMode()) console.warn('[DIGEVRA] Suivi transaction EVM', error);
+    } finally {
+      this.transactionVerificationInProgress = false;
+      if (isCurrentFlow()) this.cdr.detectChanges();
+    }
+  }
+
+  private async creerPreparationTransfert(
+    approval?: PreparedNativeTransfer
+  ): Promise<PreparedNativeTransfer> {
     const provider = this.rpcProvider;
     if (!provider) {
       throw new Error('Le provider RPC n’est pas disponible pour vérifier le solde.');
@@ -1909,10 +2979,11 @@ export class App implements OnInit, OnDestroy {
       );
     }
 
-    const [senderBalance, feeData, estimatedGas] = await Promise.all([
+    const [senderBalance, feeData, estimatedGas, nonce] = await Promise.all([
       provider.getBalance(sender),
       provider.getFeeData(),
-      provider.estimateGas({ from: sender, to: recipient, value: amount })
+      provider.estimateGas({ from: sender, to: recipient, value: amount }),
+      provider.getTransactionCount(sender, 'pending')
     ]);
     if (
       this.rpcProvider !== provider ||
@@ -1926,12 +2997,18 @@ export class App implements OnInit, OnDestroy {
       throw new Error('Le portefeuille, le réseau ou le formulaire a changé pendant la vérification.');
     }
 
-    const feePerGas = feeData.maxFeePerGas ?? feeData.gasPrice;
+    if (!Number.isSafeInteger(nonce) || nonce < 0) {
+      throw new Error('Le RPC ne fournit pas un nonce pending valide.');
+    }
+
+    let feePerGas = feeData.maxFeePerGas ?? feeData.gasPrice;
+    let maxPriorityFeePerGas = feeData.maxPriorityFeePerGas ?? 0n;
+    const isEip1559 = feeData.maxFeePerGas != null;
     if (feePerGas === null || feePerGas === undefined || feePerGas <= 0n) {
       throw new Error('Le RPC ne fournit pas de frais de transaction estimables.');
     }
     if (
-      feeData.maxFeePerGas != null &&
+      isEip1559 &&
       (feeData.maxPriorityFeePerGas === null ||
         feeData.maxPriorityFeePerGas === undefined ||
         feeData.maxPriorityFeePerGas <= 0n)
@@ -1943,7 +3020,28 @@ export class App implements OnInit, OnDestroy {
       throw new Error('Le RPC a estimé une limite de gas invalide.');
     }
 
-    const gasLimit = (estimatedGas * 120n + 99n) / 100n;
+    const estimatedGasWithBuffer = (estimatedGas * 120n + 99n) / 100n;
+    let approvedFeesAreValid = false;
+    if (approval && approval.isEip1559 === isEip1559) {
+      if (isEip1559) {
+        const latestBlock = await provider.getBlock('latest');
+        approvedFeesAreValid = latestBlock?.baseFeePerGas !== null &&
+          latestBlock?.baseFeePerGas !== undefined &&
+          approval.maxPriorityFeePerGas > 0n &&
+          approval.maxPriorityFeePerGas <= approval.feePerGas &&
+          approval.feePerGas >= latestBlock.baseFeePerGas + approval.maxPriorityFeePerGas;
+      } else {
+        approvedFeesAreValid = approval.feePerGas >= feePerGas;
+      }
+    }
+    if (approvedFeesAreValid && approval) {
+      feePerGas = approval.feePerGas;
+      maxPriorityFeePerGas = approval.maxPriorityFeePerGas;
+    }
+    const gasLimit = approvedFeesAreValid && approval &&
+      estimatedGasWithBuffer <= approval.gasLimit
+      ? approval.gasLimit
+      : estimatedGasWithBuffer;
     const estimatedFee = gasLimit * feePerGas;
     if (senderBalance < amount + estimatedFee) {
       throw new Error(
@@ -1960,12 +3058,34 @@ export class App implements OnInit, OnDestroy {
       senderBalanceDgv: formatEther(senderBalance),
       gasLimit,
       feePerGas,
-      maxPriorityFeePerGas: feeData.maxPriorityFeePerGas ?? 0n,
-      isEip1559: feeData.maxFeePerGas != null,
+      maxPriorityFeePerGas,
+      isEip1559,
       estimatedFee,
       estimatedFeeDgv: formatEther(estimatedFee),
+      nonce,
       chainId: Number(network.chainId)
     };
+  }
+
+  formatEvmAmount(amount: bigint, decimals: number): string {
+    return formatUnits(amount, decimals);
+  }
+
+  ouvrirTransactionEvm(hash: string): void {
+    const asset = this.selectedSendAsset;
+    if (!asset || !/^0x[a-fA-F0-9]{64}$/.test(hash)) return;
+    const explorerUrls: Partial<Record<MultiChainNetworkId, string>> = {
+      ethereum: 'https://etherscan.io/tx/',
+      'bnb-smart-chain': 'https://bscscan.com/tx/',
+      arbitrum: 'https://arbiscan.io/tx/',
+      base: 'https://basescan.org/tx/',
+      optimism: 'https://optimistic.etherscan.io/tx/',
+      polygon: 'https://polygonscan.com/tx/',
+      digevra: `${NETWORKS['digevra-local'].explorerUrl ?? ''}#/transaction/`
+    };
+    const base = explorerUrls[asset.networkId];
+    if (!base) return;
+    window.open(`${base}${hash}`, '_blank', 'noopener,noreferrer');
   }
 
   async confirmerEtEnvoyer(): Promise<void> {
@@ -1976,6 +3096,11 @@ export class App implements OnInit, OnDestroy {
     }
 
     if (this.transactionEnCours) return;
+
+    if (this.preparedEvmTransfer) {
+      await this.confirmerEtEnvoyerEvm();
+      return;
+    }
 
     const prepared = this.preparedTransfer;
     const signer = this.unlockedWallet;
@@ -1999,7 +3124,8 @@ export class App implements OnInit, OnDestroy {
       return;
     }
     if (existingTransaction?.status === 'pending') {
-      this.restaurerTransactionSuivie(this.adresseWallet);
+      this.dernierHashTransaction = existingTransaction.hash;
+      this.transactionStatus = 'pending';
       this.messageTransaction =
         `Une transaction (${existingTransaction.hash}) est toujours en attente de vérification. Aucun nouvel envoi ne sera lancé.`;
       return;
@@ -2015,38 +3141,35 @@ export class App implements OnInit, OnDestroy {
     }
 
     this.transactionEnCours = true;
+    const flowSequence = this.transactionFlowSequence;
     this.transactionStatus = 'signing';
     this.messageTransaction = 'Vérification des frais et de l’état du réseau avant signature…';
     let broadcastStarted = false;
+    let signedTransactionHash = '';
     try {
-      const current = await this.creerPreparationTransfert();
+      const current = await this.creerPreparationTransfert(prepared);
       if (
         current.sender !== prepared.sender ||
         current.recipient !== prepared.recipient ||
         current.amount !== prepared.amount ||
-        current.chainId !== prepared.chainId
-      ) {
-        this.preparedTransfer = null;
-        throw new Error('Le compte, le réseau ou le montant a changé. Vérifiez à nouveau le transfert.');
-      }
-
-      if (
-        current.estimatedFee !== prepared.estimatedFee ||
-        current.senderBalance !== prepared.senderBalance ||
+        current.chainId !== prepared.chainId ||
+        current.nonce !== prepared.nonce ||
         current.gasLimit !== prepared.gasLimit ||
         current.feePerGas !== prepared.feePerGas ||
         current.maxPriorityFeePerGas !== prepared.maxPriorityFeePerGas ||
         current.isEip1559 !== prepared.isEip1559
       ) {
         this.preparedTransfer = current;
-        throw new Error('Les frais ou le solde ont changé. Vérifiez le récapitulatif actualisé et confirmez à nouveau.');
+        throw new Error(
+          'Le nonce, les paramètres approuvés, le gas, le montant ou le réseau ont changé. Vérifiez le récapitulatif et confirmez à nouveau.'
+        );
       }
 
       const transactionRequest = {
         to: current.recipient,
         value: current.amount,
         gasLimit: current.gasLimit,
-        nonce: await provider.getTransactionCount(current.sender, 'pending'),
+        nonce: current.nonce,
         chainId: BigInt(current.chainId),
         ...(current.isEip1559
           ? {
@@ -2058,36 +3181,171 @@ export class App implements OnInit, OnDestroy {
       const connectedSigner = signer.connect(provider);
       const signedTransaction = await connectedSigner.signTransaction(transactionRequest);
       const signedHash = keccak256(signedTransaction);
-      this.enregistrerTransactionSuivie(signedHash, 'pending', current);
+      signedTransactionHash = signedHash;
+      this.enregistrerTransactionSuivie(signedHash, 'pending', current, undefined, false);
       broadcastStarted = true;
-      this.transactionStatus = 'pending';
+      if (flowSequence === this.transactionFlowSequence) {
+        this.transactionStatus = 'broadcasting';
+        this.dernierHashTransaction = signedHash;
+        this.messageTransaction = `Transaction signée localement; diffusion en cours…`;
+      }
       const response = await provider.broadcastTransaction(signedTransaction);
       if (response.hash.toLowerCase() !== signedHash.toLowerCase()) {
         throw new Error('Le hash retourné par le RPC ne correspond pas à la transaction signée.');
       }
 
       this.preparedTransfer = null;
-      this.messageTransaction =
-        `Transaction diffusée. Confirmation en attente pour ${signedHash}.`;
-      await this.verifierTransactionConfirmee(signedHash);
-    } catch (error) {
-      const errorCode = (error as { code?: string }).code;
-      if (broadcastStarted && this.dernierHashTransaction) {
+      if (flowSequence === this.transactionFlowSequence) {
         this.transactionStatus = 'pending';
         this.messageTransaction =
-          `La réponse du RPC a été interrompue après la diffusion. Le hash ${this.dernierHashTransaction} est conservé et son reçu sera revérifié; ne renvoyez pas cette transaction.`;
-        await this.verifierTransactionConfirmee(this.dernierHashTransaction);
+          `Transaction envoyée — En attente de confirmation · ${signedHash}`;
+      }
+      await this.verifierTransactionConfirmee(signedHash, flowSequence, true);
+    } catch (error) {
+      const errorCode = (error as { code?: string }).code;
+      if (broadcastStarted && signedTransactionHash) {
+        if (flowSequence === this.transactionFlowSequence) {
+          this.transactionStatus = 'unknown';
+          this.messageTransaction =
+            `La réponse RPC à la diffusion est incertaine. Le hash signé ${signedTransactionHash} est conservé; ne relancez pas ce transfert.`;
+        }
+        await this.verifierTransactionConfirmee(
+          signedTransactionHash,
+          flowSequence,
+          false
+        );
       } else {
-        this.transactionStatus = 'idle';
-        this.messageTransaction = errorCode === 'ACTION_REJECTED'
+        if (flowSequence === this.transactionFlowSequence) {
+          this.transactionStatus = errorCode === 'ACTION_REJECTED' ? 'cancelled' : 'failed';
+          this.messageTransaction = errorCode === 'ACTION_REJECTED'
+            ? 'Signature refusée. Aucune transaction n’a été diffusée.'
+            : error instanceof Error
+              ? error.message
+              : 'Échec de la vérification ou de la signature. Aucune diffusion n’a été tentée.';
+        }
+      }
+    } finally {
+      if (flowSequence === this.transactionFlowSequence) {
+        this.transactionEnCours = false;
+        this.cdr.detectChanges();
+      }
+    }
+  }
+
+  private async confirmerEtEnvoyerEvm(): Promise<void> {
+    const flowSequence = this.transactionFlowSequence;
+    const prepared = this.preparedEvmTransfer;
+    const asset = this.selectedSendAsset;
+    const signer = this.unlockedWallet;
+    if (!prepared || !asset || !signer || asset.id !== prepared.assetId) {
+      this.messageTransaction = 'Le récapitulatif EVM a changé. Préparez à nouveau le transfert.';
+      return;
+    }
+    if (
+      this.adresseDestinataire.trim().toLowerCase() !== prepared.recipient.toLowerCase() ||
+      this.montantEnvoiTexte.trim() !== prepared.amountText ||
+      signer.address.toLowerCase() !== prepared.sender.toLowerCase() ||
+      this.activeWalletState.resolveAddress(asset.networkId)?.toLowerCase() !==
+        prepared.sender.toLowerCase()
+    ) {
+      this.preparedEvmTransfer = null;
+      this.messageTransaction = 'Le compte ou les valeurs du formulaire ont changé. Préparez à nouveau le transfert.';
+      return;
+    }
+
+    let existing: TrackedExternalTransaction | null;
+    try {
+      existing = readExternalTransaction(
+        localStorage,
+        prepared.networkId,
+        prepared.chainId,
+        prepared.sender
+      );
+    } catch (error) {
+      this.transactionStatus = 'unknown';
+      this.messageTransaction = error instanceof Error
+        ? error.message
+        : 'Le statut de la transaction ne peut pas être vérifié.';
+      return;
+    }
+    if (existing?.status === 'pending') {
+      this.transactionStatus = 'pending';
+      this.dernierHashTransaction = existing.hash;
+      this.messageTransaction = `La transaction ${existing.hash} est en attente. Aucun nouvel envoi ne sera lancé.`;
+      return;
+    }
+
+    this.transactionEnCours = true;
+    this.transactionStatus = 'signing';
+    this.messageTransaction = `Revalidation des frais et du réseau avant signature locale sur ${prepared.networkName}…`;
+    let signedTransactionPersisted = false;
+    try {
+      const result = await this.transactionEngine.signAndBroadcastEvm(
+        prepared,
+        asset,
+        signer,
+        (hash) => {
+          this.saveExternalTransaction(prepared, hash, 'pending');
+          if (flowSequence === this.transactionFlowSequence) {
+            this.dernierHashTransaction = hash;
+            this.transactionStatus = 'broadcasting';
+            this.messageTransaction = `Transaction signée localement; diffusion en cours sur ${prepared.networkName}…`;
+          }
+          signedTransactionPersisted = true;
+        },
+        (hash) => {
+          if (flowSequence !== this.transactionFlowSequence) return;
+          this.dernierHashTransaction = hash;
+          this.transactionStatus = 'pending';
+          this.messageTransaction =
+            `Transaction envoyée — En attente de confirmation · ${hash}`;
+        }
+      );
+      if (flowSequence !== this.transactionFlowSequence) return;
+      if (result.state === 'reconfirmation-required') {
+        this.preparedEvmTransfer = result.prepared;
+        this.transactionStatus = 'ready';
+        this.messageTransaction =
+          `Les paramètres approuvés ont changé (${result.reason}). Vérifiez le nouveau récapitulatif et confirmez à nouveau.`;
+        return;
+      }
+      this.saveExternalTransaction(
+        prepared,
+        result.hash,
+        result.status,
+        result.blockNumber
+      );
+      this.dernierHashTransaction = result.hash;
+      this.transactionStatus = result.status;
+      this.preparedEvmTransfer = null;
+      this.messageTransaction = result.status === 'confirmed'
+        ? `Transaction confirmée avec succès ! · ${result.hash}`
+        : result.status === 'failed'
+          ? `La transaction ${result.hash} a échoué sur ${prepared.networkName}.`
+          : `Transaction envoyée — En attente de confirmation · ${result.hash}`;
+      if (result.status === 'confirmed') {
+        await this.chargerSoldePortefeuilles();
+      }
+    } catch (error) {
+      if (flowSequence !== this.transactionFlowSequence) return;
+      if (signedTransactionPersisted) {
+        this.transactionStatus = 'unknown';
+        this.messageTransaction =
+          `La réponse RPC à la diffusion est incertaine. Le hash signé ${this.dernierHashTransaction} est conservé pour vérification; ne relancez pas ce transfert.`;
+      } else {
+        const code = (error as { code?: string }).code;
+        this.transactionStatus = code === 'ACTION_REJECTED' ? 'cancelled' : 'failed';
+        this.messageTransaction = code === 'ACTION_REJECTED'
           ? 'Signature refusée. Aucune transaction n’a été diffusée.'
           : error instanceof Error
             ? error.message
-            : 'Échec de la vérification ou de la signature. Aucune diffusion n’a été tentée.';
+            : 'La signature ou la diffusion EVM a échoué.';
       }
     } finally {
-      this.transactionEnCours = false;
-      this.cdr.detectChanges();
+      if (flowSequence === this.transactionFlowSequence) {
+        this.transactionEnCours = false;
+        this.cdr.detectChanges();
+      }
     }
   }
 
@@ -2095,7 +3353,8 @@ export class App implements OnInit, OnDestroy {
     hash: string,
     status: TrackedTransactionStatus,
     transfer?: PreparedNativeTransfer,
-    blockNumber?: number
+    blockNumber?: number,
+    updateUi = true
   ): void {
     const sender = transfer?.sender ?? this.adresseWallet;
     const chainId = transfer?.chainId ?? this.activeNetwork.chainId;
@@ -2117,8 +3376,10 @@ export class App implements OnInit, OnDestroy {
       ...(blockNumber !== undefined ? { blockNumber } : {})
     };
     saveTrackedTransaction(localStorage, record);
-    this.dernierHashTransaction = record.hash;
-    this.transactionStatus = status;
+    if (updateUi) {
+      this.dernierHashTransaction = record.hash;
+      this.transactionStatus = status;
+    }
   }
 
   private restaurerTransactionSuivie(address: string): void {
@@ -2130,18 +3391,13 @@ export class App implements OnInit, OnDestroy {
         address
       );
       if (!record) return;
+      if (record.status !== 'pending') return;
+      if (this.panneauTransfert !== 'envoyer') return;
       this.dernierHashTransaction = record.hash;
       this.transactionStatus = record.status;
-      if (record.status === 'confirmed') {
-        this.messageTransaction = 'Transaction envoyée avec succès !';
-      } else if (record.status === 'failed') {
-        this.messageTransaction =
-          `La transaction ${record.hash} a été incluse mais exécutée en échec.`;
-      } else {
-        this.messageTransaction =
-          `Transaction ${record.hash} en attente de confirmation vérifiée.`;
-        void this.verifierTransactionConfirmee(record.hash);
-      }
+      this.messageTransaction =
+        `Transaction ${record.hash} en attente de confirmation vérifiée.`;
+      void this.verifierTransactionConfirmee(record.hash, this.transactionFlowSequence);
     } catch (error) {
       this.transactionStatus = 'unknown';
       this.messageTransaction = error instanceof Error
@@ -2150,11 +3406,18 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  private async verifierTransactionConfirmee(hash: string): Promise<void> {
+  private async verifierTransactionConfirmee(
+    hash: string,
+    flowSequence = this.transactionFlowSequence,
+    broadcastAcknowledged = true
+  ): Promise<void> {
     if (this.transactionVerificationInProgress) return;
     this.transactionVerificationInProgress = true;
-    this.transactionStatus = 'pending';
-    this.dernierHashTransaction = hash;
+    const isCurrentFlow = () => flowSequence === this.transactionFlowSequence;
+    if (isCurrentFlow()) {
+      this.transactionStatus = broadcastAcknowledged ? 'pending' : 'unknown';
+      this.dernierHashTransaction = hash;
+    }
 
     let sender = this.adresseWallet;
     let record: TrackedTransaction | null = null;
@@ -2168,7 +3431,7 @@ export class App implements OnInit, OnDestroy {
         sender
       );
       if (!record) {
-        this.enregistrerTransactionSuivie(hash, 'pending');
+        this.enregistrerTransactionSuivie(hash, 'pending', undefined, undefined, isCurrentFlow());
         record = readTrackedTransaction(
           localStorage,
           this.activeNetwork.chainId,
@@ -2179,23 +3442,28 @@ export class App implements OnInit, OnDestroy {
         throw new Error('Le hash ne correspond pas à la transaction suivie pour ce portefeuille.');
       }
     } catch (error) {
-      this.transactionStatus = 'unknown';
-      this.messageTransaction = error instanceof Error
-        ? error.message
-        : 'Le statut local de la transaction ne peut pas être vérifié.';
-      this.transactionEnCours = false;
+      if (isCurrentFlow()) {
+        this.transactionStatus = 'unknown';
+        this.messageTransaction = error instanceof Error
+          ? error.message
+          : 'Le statut local de la transaction ne peut pas être vérifié.';
+        this.transactionEnCours = false;
+      }
       this.transactionVerificationInProgress = false;
-      this.cdr.detectChanges();
+      if (isCurrentFlow()) this.cdr.detectChanges();
       return;
     }
 
     const provider = this.rpcProvider;
     if (!provider || !this.rpcConnected) {
-      this.messageTransaction =
-        `Le hash ${hash} est conservé; la confirmation reste en attente car le RPC est indisponible.`;
-      this.transactionEnCours = false;
+      if (isCurrentFlow()) {
+        this.transactionStatus = broadcastAcknowledged ? 'pending' : 'unknown';
+        this.messageTransaction =
+          `Le hash ${hash} est conservé; la confirmation reste en attente car le RPC est indisponible.`;
+        this.transactionEnCours = false;
+      }
       this.transactionVerificationInProgress = false;
-      this.cdr.detectChanges();
+      if (isCurrentFlow()) this.cdr.detectChanges();
       return;
     }
 
@@ -2208,9 +3476,12 @@ export class App implements OnInit, OnDestroy {
         throw new Error('Le RPC connecté ne correspond pas au réseau de la transaction.');
       }
       if (!receipt) {
-        this.transactionStatus = 'pending';
-        this.messageTransaction =
-          `Transaction ${hash} diffusée; aucun reçu n’est encore disponible. Le suivi reprendra automatiquement. Ne renvoyez pas cette transaction.`;
+        if (isCurrentFlow()) {
+          this.transactionStatus = broadcastAcknowledged ? 'pending' : 'unknown';
+          this.messageTransaction = broadcastAcknowledged
+            ? `Transaction envoyée — En attente de confirmation · ${hash}. Le suivi reprendra automatiquement. Ne renvoyez pas cette transaction.`
+            : `La réponse RPC à la diffusion est incertaine. Le hash ${hash} est conservé et sera vérifié à nouveau. Ne renvoyez pas cette transaction.`;
+        }
         return;
       }
       if (
@@ -2223,41 +3494,65 @@ export class App implements OnInit, OnDestroy {
       }
       const canonicalBlock = await provider.getBlock(receipt.blockNumber);
       if (canonicalBlock?.hash?.toLowerCase() !== receipt.blockHash.toLowerCase()) {
-        this.transactionStatus = 'pending';
-        this.messageTransaction =
-          `Le bloc de la transaction ${hash} n’est pas encore vérifiable comme canonique. Le reçu sera revérifié.`;
+        if (isCurrentFlow()) {
+          this.transactionStatus = 'pending';
+          this.messageTransaction =
+            `Transaction envoyée — En attente de confirmation · ${hash}. Le bloc du reçu n’est pas encore canonique; il sera revérifié.`;
+        }
         return;
       }
 
       if (receipt.status === 0) {
-        this.enregistrerTransactionSuivie(hash, 'failed', undefined, receipt.blockNumber);
-        this.messageTransaction =
-          `La transaction ${hash} a été confirmée sur la chaîne, mais son exécution a échoué.`;
+        this.enregistrerTransactionSuivie(
+          hash,
+          'failed',
+          undefined,
+          receipt.blockNumber,
+          isCurrentFlow()
+        );
+        if (isCurrentFlow()) {
+          this.messageTransaction =
+            `La transaction ${hash} a été confirmée sur la chaîne, mais son exécution a échoué.`;
+        }
         return;
       }
       if (receipt.status !== 1) {
         throw new Error('Le reçu ne contient pas un statut d’exécution vérifiable.');
       }
 
-      this.enregistrerTransactionSuivie(hash, 'confirmed', undefined, receipt.blockNumber);
-      this.messageTransaction = 'Transaction envoyée avec succès !';
-      this.adresseDestinataire = '';
-      this.montantEnvoi = 0;
-      this.preparedTransfer = null;
-      await this.chargerWallet();
+      this.enregistrerTransactionSuivie(
+        hash,
+        'confirmed',
+        undefined,
+        receipt.blockNumber,
+        isCurrentFlow()
+      );
+      if (isCurrentFlow()) {
+        this.messageTransaction = 'Transaction confirmée avec succès !';
+        this.adresseDestinataire = '';
+        this.montantEnvoi = 0;
+        this.montantEnvoiTexte = '';
+        this.preparedTransfer = null;
+        this.preparedEvmTransfer = null;
+        await this.chargerWallet();
+      }
     } catch (error) {
-      this.transactionStatus = 'pending';
-      this.messageTransaction =
-        `Le hash ${hash} est conservé, mais sa confirmation n’est pas vérifiable pour le moment. ` +
-        (error instanceof Error ? error.message : 'Le RPC est indisponible.');
+      if (isCurrentFlow()) {
+        this.transactionStatus = broadcastAcknowledged ? 'pending' : 'unknown';
+        this.messageTransaction =
+          `Le hash ${hash} est conservé, mais sa confirmation n’est pas vérifiable pour le moment. ` +
+          (error instanceof Error ? error.message : 'Le RPC est indisponible.');
+      }
     } finally {
-      this.transactionEnCours = false;
-      this.demandeTransactionId = this.transactionStatus === 'pending'
-        ? this.demandeTransactionId
-        : '';
-      if (this.transactionStatus !== 'pending') this.arreterTimeoutSignature();
+      if (isCurrentFlow()) {
+        this.transactionEnCours = false;
+        this.demandeTransactionId = this.transactionStatus === 'pending'
+          ? this.demandeTransactionId
+          : '';
+        if (this.transactionStatus !== 'pending') this.arreterTimeoutSignature();
+      }
       this.transactionVerificationInProgress = false;
-      this.cdr.detectChanges();
+      if (isCurrentFlow()) this.cdr.detectChanges();
     }
   }
 
@@ -2559,6 +3854,8 @@ export class App implements OnInit, OnDestroy {
 
   ouvrirActivite() {
     this.vueActive = 'activite';
+    this.persistActiveView();
+    void this.router.navigateByUrl('/activity');
     void this.chargerHistorique(this.transactionsPage);
   }
 
@@ -2674,6 +3971,15 @@ export class App implements OnInit, OnDestroy {
 
   ouvrirParametres() {
     this.vueActive = 'parametres';
+    this.persistActiveView();
+    void this.router.navigateByUrl('/settings');
+  }
+
+  ouvrirNft(): void {
+    this.vueActive = 'nft';
+    this.persistActiveView();
+    void this.router.navigateByUrl('/nft');
+    this.afficherBientotDisponible('NFT');
   }
 
   afficherBientotDisponible(fonctionnalite: string): void {
@@ -2702,10 +4008,52 @@ export class App implements OnInit, OnDestroy {
 
   ouvrirWalletView() {
     this.vueActive = 'wallet';
+    this.persistActiveView();
+    void this.router.navigateByUrl('/');
+  }
+
+  toggleBalanceVisibility(): void {
+    this.soldeMasque = !this.soldeMasque;
+    localStorage.setItem(
+      DIGEVRA_BALANCE_HIDDEN_STORAGE_KEY,
+      String(this.soldeMasque)
+    );
+  }
+
+  private persistActiveView(): void {
+    if (this.vueActive === 'asset') return;
+    localStorage.setItem(DIGEVRA_ACTIVE_VIEW_STORAGE_KEY, this.vueActive);
+  }
+
+  private syncNavigation(url: string): void {
+    const path = url.split(/[?#]/, 1)[0].replace(/\/+$/, '') || '/';
+    this.assetRouteActive = path.startsWith('/asset/');
+    if (this.assetRouteActive) {
+      this.vueActive = 'asset';
+      return;
+    }
+    if (path === '/activity') {
+      this.vueActive = 'activite';
+      this.persistActiveView();
+      return;
+    }
+    if (path === '/settings') {
+      this.vueActive = 'parametres';
+      this.persistActiveView();
+      return;
+    }
+    if (path === '/nft') {
+      this.vueActive = 'nft';
+      this.persistActiveView();
+      return;
+    }
+    this.vueActive = 'wallet';
+    this.persistActiveView();
   }
 
   ouvrirExplorer() {
     if (!this.explorerUrl) return;
+    this.explorerOpened = true;
     this.ouvrirExplorerRoute('home');
   }
 
@@ -2735,24 +4083,6 @@ export class App implements OnInit, OnDestroy {
     );
     if (!url) return;
     window.open(url, '_blank', 'noopener,noreferrer');
-  }
-
-  async copierAdresse() {
-    if (!this.adresseWallet) return;
-
-    try {
-      await navigator.clipboard.writeText(this.adresseWallet);
-      this.messageCopie = 'Adresse copiée.';
-    } catch (error) {
-      console.error(
-        'Erreur copie adresse DIGEVRA :',
-        error
-      );
-      this.messageCopie =
-        'Impossible de copier l’adresse sur cet appareil.';
-    }
-
-    this.cdr.detectChanges();
   }
 
   raccourcirAdresse(

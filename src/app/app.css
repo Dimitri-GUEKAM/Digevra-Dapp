@@ -1217,3 +1217,31 @@ app-root{background:#080710;color:#f6f3ff}
  .auth-lock{bottom:calc(85px + env(safe-area-inset-bottom))}
 }
 @media(max-width:390px){.v3-topbar .brand-subtitle{display:none}.v3-topbar .network-pill small{display:none}.v3-account-tag{display:none}.v3-tx>strong{font-size:10px}}
+
+.v3-portfolio-balance{padding:21px 26px}
+.v3-portfolio-balance .v3-balance-caption{margin-top:19px}
+.v3-portfolio-balance .v3-balance-number{margin-top:5px}
+.send-selector-back{display:inline-flex;margin:0 0 16px;padding:8px 0;border:0;background:transparent;color:#c39bff;font-weight:700}
+.send-asset-options{display:grid;gap:8px;margin-top:15px}
+.send-asset-option{display:grid;grid-template-columns:38px minmax(0,1fr) auto;align-items:center;gap:12px;width:100%;padding:12px;border:1px solid #342949;border-radius:14px;background:#120f1c;color:#fff;text-align:left}
+.send-asset-option:hover{border-color:#9b63da;background:#1a1428}
+.send-asset-option img{border-radius:50%;object-fit:contain}
+.send-asset-option>span{display:flex;min-width:0;flex-direction:column;gap:5px}
+.send-asset-option>span>small,.send-asset-value small{color:#a99dbb;font-size:11px}
+.send-asset-value{text-align:right}
+.send-asset-value strong{font-size:12px}
+@media(max-width:750px){
+ .v3-portfolio-balance{padding:16px 18px}
+ .v3-portfolio-balance .v3-balance-caption{margin-top:13px;font-size:10px}
+ .v3-portfolio-balance .v3-balance-number{font-size:32px}
+ .v3-actions{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:10px 0}
+ .v3-action{min-height:94px;padding:9px 5px;align-items:center;text-align:center;gap:5px;border-radius:14px}
+ .v3-action-icon{width:34px;height:34px;border-radius:11px;font-size:22px}
+ .v3-action strong{font-size:12px}
+ .v3-action small{display:none}
+ .transfer-modal{padding:12px}
+ .transfer-modal-card{padding:23px 17px;border-radius:18px}
+ .send-asset-option{grid-template-columns:32px minmax(0,1fr);gap:9px;padding:10px}
+ .send-asset-option img{width:32px;height:32px}
+ .send-asset-value{grid-column:2;text-align:left}
+}

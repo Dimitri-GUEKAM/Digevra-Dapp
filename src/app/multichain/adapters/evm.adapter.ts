@@ -1,4 +1,4 @@
-import { Contract, formatUnits, isAddress, JsonRpcProvider } from 'ethers';
+import { Contract, formatUnits, getAddress, isAddress, JsonRpcProvider } from 'ethers';
 import { ChainAdapter } from './chain-adapter';
 import {
   MultiChainNetworkConfig,
@@ -8,8 +8,15 @@ import {
 const ERC20_ABI = [
   'function balanceOf(address account) view returns (uint256)'
 ];
+const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_ATTEMPTS = 2;
 
 export class EvmChainAdapter implements ChainAdapter {
+  constructor(
+    private readonly createProvider: (url: string) => JsonRpcProvider =
+      (url) => new JsonRpcProvider(url)
+  ) {}
+
   isValidAddress(address: string): boolean {
     return isAddress(address.trim());
   }
@@ -21,15 +28,8 @@ export class EvmChainAdapter implements ChainAdapter {
     this.assertAddress(address);
     this.assertRpc(network);
 
-    const provider = new JsonRpcProvider(network.rpcUrl);
-    try {
-      const actualNetwork = await provider.getNetwork();
-      if (actualNetwork.chainId !== BigInt(network.chainId ?? -1)) {
-        throw new Error(
-          `Chain ID inattendu : reçu ${actualNetwork.chainId}, attendu ${network.chainId}.`
-        );
-      }
-
+    return this.withProvider(network, async (provider) => {
+      await this.assertExpectedNetwork(provider, network);
       if (network.genesisHash) {
         const genesis = await provider.getBlock(0);
         if (
@@ -42,9 +42,7 @@ export class EvmChainAdapter implements ChainAdapter {
 
       const balance = await provider.getBalance(address.trim());
       return formatUnits(balance, network.nativeAsset.decimals);
-    } finally {
-      provider.destroy();
-    }
+    });
   }
 
   async getTokenBalance(
@@ -53,24 +51,70 @@ export class EvmChainAdapter implements ChainAdapter {
     token: TokenConfig
   ): Promise<string> {
     this.assertAddress(address);
-    if (!isAddress(token.address)) {
+    let contractAddress: string;
+    try {
+      contractAddress = getAddress(token.address.trim().toLowerCase());
+    } catch {
       throw new Error(`Adresse du contrat ${token.symbol} invalide.`);
     }
     this.assertRpc(network);
 
-    const provider = new JsonRpcProvider(network.rpcUrl);
-    try {
-      const actualNetwork = await provider.getNetwork();
-      if (actualNetwork.chainId !== BigInt(network.chainId ?? -1)) {
-        throw new Error(
-          `Chain ID inattendu : reçu ${actualNetwork.chainId}, attendu ${network.chainId}.`
-        );
-      }
-      const contract = new Contract(token.address, ERC20_ABI, provider);
+    return this.withProvider(network, async (provider) => {
+      await this.assertExpectedNetwork(provider, network);
+      const contract = new Contract(contractAddress, ERC20_ABI, provider);
       const amount = await contract['balanceOf'](address.trim()) as bigint;
       return formatUnits(amount, token.decimals);
-    } finally {
-      provider.destroy();
+    });
+  }
+
+  private async withProvider<T>(
+    network: MultiChainNetworkConfig,
+    operation: (provider: JsonRpcProvider) => Promise<T>
+  ): Promise<T> {
+    const endpoints = [...new Set(
+      [network.rpcUrl, ...(network.rpcFallbackUrls ?? [])]
+        .map((url) => url.trim())
+        .filter(Boolean)
+    )];
+    let lastError: unknown;
+    for (const endpoint of endpoints) {
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+        const provider = this.createProvider(endpoint);
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([
+            operation(provider),
+            new Promise<never>((_, reject) => {
+              timeout = setTimeout(
+                () => reject(new Error(`Délai dépassé pour le RPC ${network.name}.`)),
+                REQUEST_TIMEOUT_MS
+              );
+            })
+          ]);
+        } catch (error) {
+          lastError = error;
+          if (!isTransientRpcError(error)) throw error;
+        }
+        finally {
+          if (timeout) clearTimeout(timeout);
+          provider.destroy();
+        }
+      }
+    }
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(`RPC indisponible pour ${network.name}.`);
+  }
+
+  private async assertExpectedNetwork(
+    provider: JsonRpcProvider,
+    network: MultiChainNetworkConfig
+  ): Promise<void> {
+    const actualNetwork = await provider.getNetwork();
+    if (actualNetwork.chainId !== BigInt(network.chainId ?? -1)) {
+      throw new Error(
+        `Chain ID inattendu : reçu ${actualNetwork.chainId}, attendu ${network.chainId}.`
+      );
     }
   }
 
@@ -85,4 +129,9 @@ export class EvmChainAdapter implements ChainAdapter {
       throw new Error(`RPC non configuré pour ${network.name}.`);
     }
   }
+}
+
+function isTransientRpcError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message.toLowerCase() : '';
+  return /délai|timeout|timed out|network|fetch|socket|server response|temporar|429|502|503|504/.test(message);
 }

@@ -6,7 +6,10 @@ import {
 } from './bitcoin.adapter';
 
 describe('BitcoinApiAdapter', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   it('accepts Bitcoin mainnet address formats and rejects testnet prefixes', () => {
     expect(isBitcoinMainnetAddress('1BoatSLRHtKNngkdXEeobR76b53LETtpyT')).toBe(true);
@@ -26,6 +29,24 @@ describe('BitcoinApiAdapter', () => {
       MULTICHAIN_NETWORK_BY_ID['bitcoin'],
       '1BoatSLRHtKNngkdXEeobR76b53LETtpyT'
     )).resolves.toBe('0.0');
+  });
+
+  it('binds the default browser fetch implementation to globalThis', async () => {
+    const request = vi.fn(function (this: unknown): Promise<Response> {
+      expect(this).toBe(globalThis);
+      return Promise.resolve(new Response(JSON.stringify({
+        chain_stats: { funded_txo_sum: 0, spent_txo_sum: 0 },
+        mempool_stats: { funded_txo_sum: 0, spent_txo_sum: 0 }
+      }), { status: 200 }));
+    });
+    vi.stubGlobal('fetch', request);
+    const adapter = new BitcoinApiAdapter();
+
+    await expect(adapter.getNativeBalance(
+      MULTICHAIN_NETWORK_BY_ID['bitcoin'],
+      '1BoatSLRHtKNngkdXEeobR76b53LETtpyT'
+    )).resolves.toBe('0.0');
+    expect(request).toHaveBeenCalledOnce();
   });
 
   it('keeps network errors distinct from a zero balance', async () => {

@@ -24,7 +24,7 @@
         <button
           type="button"
           class="auth-login-link"
-        (click)="choisirAuth(vaultExists ? 'unlock' : 'import')">
+        (click)="choisirAuth('unlock')">
           Se connecter
         </button>
       </p>
@@ -33,10 +33,23 @@
     </div>
     <div *ngIf="authMode === 'create' || authMode === 'import'">
       <p *ngIf="authMode === 'import'">Saisissez votre phrase uniquement dans cette application de confiance, jamais dans un formulaire envoyé par message.</p>
+      <input *ngIf="authMode === 'create'" type="text" [(ngModel)]="authUsername" maxlength="64" placeholder="Nom d’utilisateur" autocomplete="nickname" />
       <textarea *ngIf="authMode === 'import'" [(ngModel)]="authPhrase" placeholder="Phrase de récupération (12 ou 24 mots)" autocomplete="off"></textarea>
-      <input type="password" [(ngModel)]="authPassword" placeholder="Mot de passe (12 caractères minimum)" autocomplete="new-password" />
-      <input type="password" [(ngModel)]="authConfirm" placeholder="Confirmer le mot de passe" autocomplete="new-password" />
-      <button class="auth-primary" [disabled]="authBusy" (click)="authMode === 'create' ? creerPortefeuille() : importerPortefeuille()">{{ authBusy ? 'Chiffrement en cours…' : (authMode === 'create' ? 'Créer et chiffrer' : 'Importer et chiffrer') }}</button>
+      <div class="auth-password-field">
+        <input [type]="authPasswordVisible ? 'text' : 'password'" [(ngModel)]="authPassword" placeholder="Mot de passe" autocomplete="new-password" />
+        <button type="button" (click)="authPasswordVisible = !authPasswordVisible" [attr.aria-label]="authPasswordVisible ? 'Masquer le mot de passe' : 'Afficher le mot de passe'">{{ authPasswordVisible ? 'Masquer' : 'Afficher' }}</button>
+      </div>
+      <div class="auth-password-field">
+        <input [type]="authConfirmVisible ? 'text' : 'password'" [(ngModel)]="authConfirm" placeholder="Confirmer le mot de passe" autocomplete="new-password" />
+        <button type="button" (click)="authConfirmVisible = !authConfirmVisible" [attr.aria-label]="authConfirmVisible ? 'Masquer la confirmation' : 'Afficher la confirmation'">{{ authConfirmVisible ? 'Masquer' : 'Afficher' }}</button>
+      </div>
+      <ul class="auth-password-policy" *ngIf="authMode === 'create' || authPassword || authConfirm">
+        <li [class.valid]="passwordPolicy.minLength">{{ passwordPolicy.minLength ? '✓' : '○' }} 8 caractères minimum</li>
+        <li [class.valid]="passwordPolicy.letter">{{ passwordPolicy.letter ? '✓' : '○' }} Au moins une lettre</li>
+        <li [class.valid]="passwordPolicy.digit">{{ passwordPolicy.digit ? '✓' : '○' }} Un chiffre</li>
+        <li [class.valid]="passwordPolicy.confirmed">{{ passwordPolicy.confirmed ? '✓' : '○' }} Confirmation identique</li>
+      </ul>
+      <button class="auth-primary" [disabled]="authBusy || (authMode === 'create' ? (!authUsername.trim() || !passwordPolicy.valid) : (!authPhrase.trim() || !passwordPolicy.valid))" (click)="authMode === 'create' ? creerPortefeuille() : importerPortefeuille()">{{ authBusy ? 'Chiffrement en cours…' : (authMode === 'create' ? 'Créer et chiffrer' : 'Importer et chiffrer') }}</button>
     </div>
     <div *ngIf="recoveryPhrase" class="recovery-box">
       <strong>Phrase de récupération — à sauvegarder hors ligne</strong>
@@ -45,10 +58,14 @@
       <label><input type="checkbox" [(ngModel)]="recoveryAcknowledged" /> J'ai sauvegardé ma phrase en lieu sûr.</label>
       <button class="auth-primary" [disabled]="!recoveryAcknowledged" (click)="confirmerSauvegarde()">Continuer vers le déverrouillage</button>
     </div>
-    <div *ngIf="authMode === 'unlock' && !recoveryPhrase">
+    <div *ngIf="authMode === 'unlock' && !recoveryPhrase && vaultExists">
       <input type="password" [(ngModel)]="authPassword" placeholder="Mot de passe" autocomplete="current-password" (keyup.enter)="deverrouiller()" />
       <button class="auth-primary" [disabled]="authBusy" (click)="deverrouiller()">{{ authBusy ? 'Déchiffrement…' : 'Déverrouiller' }}</button>
       <p>Mot de passe oublié ? La phrase de récupération permet de restaurer le portefeuille, mais pas de retrouver le mot de passe. Sauvegardez d'abord le coffre existant avant toute réinitialisation.</p>
+    </div>
+    <div *ngIf="authMode === 'unlock' && !recoveryPhrase && !vaultExists">
+      <p>Aucun coffre n’est enregistré sur cet appareil. Importez votre portefeuille pour vous connecter.</p>
+      <button class="auth-primary" type="button" (click)="choisirAuth('import')">Importer mon portefeuille</button>
     </div>
     <p class="auth-error" *ngIf="authError">{{ authError }}</p>
     <button class="auth-back" *ngIf="authMode !== 'welcome' && !recoveryPhrase" (click)="choisirAuth('welcome')">← Retour</button>
@@ -56,7 +73,7 @@
 </section>
 
 <div *ngIf="walletConnecte || consultationMode">
-<div class="app">
+<div class="app" *ngIf="!assetRouteActive">
 
   <!-- Header DIGEVRA -->
   <header class="topbar v3-topbar">
@@ -78,8 +95,9 @@
     </button>
     <nav class="v3-desktop-nav" aria-label="Navigation principale">
       <button type="button" [class.active]="vueActive === 'wallet'" [attr.aria-current]="vueActive === 'wallet' ? 'page' : null" (click)="ouvrirWalletView()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-6v-7h-4v7H4a1 1 0 0 1-1-1V10Z"/></svg><span>Accueil</span></button>
-      <button type="button" [class.active]="vueActive === 'activite'" [attr.aria-current]="vueActive === 'activite' ? 'page' : null" (click)="ouvrirActivite()"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="3"/><path d="M7 5V3m10 2V3M3 10h18m-13 4h3m-3 3h7"/></svg><span>Portefeuille</span></button>
-      <button type="button" (click)="afficherBientotDisponible('NFT')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 10-9 10L3 12 12 2Z"/><circle cx="12" cy="12" r="2"/></svg><span>NFT</span></button>
+      <button type="button" [class.active]="vueActive === 'activite'" [attr.aria-current]="vueActive === 'activite' ? 'page' : null" (click)="ouvrirActivite()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"/><circle cx="7" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg><span>Activité</span></button>
+      <button type="button" [class.active]="vueActive === 'nft'" [attr.aria-current]="vueActive === 'nft' ? 'page' : null" (click)="ouvrirNft()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Z"/><path d="m3.3 7 8.7 5 8.7-5M12 12v10"/></svg><span>NFT</span></button>
+      <button type="button" class="v3-explorer-nav" [class.active]="explorerOpened" aria-label="Ouvrir DIGEVRA Explorer" [attr.aria-pressed]="explorerOpened" (click)="ouvrirExplorer()"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg><span>Explorer</span></button>
       <button type="button" [class.active]="vueActive === 'parametres'" [attr.aria-current]="vueActive === 'parametres' ? 'page' : null" (click)="ouvrirParametres()"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg><span>Plus</span></button>
     </nav>
     <div class="v3-header-actions">
@@ -221,124 +239,49 @@
 
   <main *ngIf="vueActive === 'wallet'" class="content v3-content">
     <section class="v3-greeting" aria-label="Bienvenue">
-      <p>Bonjour <span aria-hidden="true">👋</span></p>
-      <h1>Bienvenue sur DIGEVRA.</h1>
+      <p>Bonjour {{ welcomeName }} <span aria-hidden="true">👋</span></p>
     </section>
+    <p class="v3-recovery-reminder" role="status" *ngIf="walletConnecte && !recoverySaved">
+      Sécurisez votre portefeuille en sauvegardant votre phrase de récupération.
+      <button type="button" (click)="ouvrirParametres(); ouvrirPhraseRecuperation()">Sauvegarder</button>
+    </p>
     <div class="v3-layout">
       <div class="v3-primary-column">
-        <section class="v3-balance card" aria-label="Solde du portefeuille DIGEVRA">
+        <section class="v3-balance card v3-portfolio-balance" aria-label="Solde total du portefeuille">
           <div class="v3-token-header">
-            <div class="v3-token-icon" aria-hidden="true">DGV</div>
-            <div><strong>DIGEVRA</strong><span>Votre solde sur {{ nomReseau }}</span></div>
-            <img class="v3-balance-art" src="digevra-mark.png" alt="" width="90" height="76" />
+            <div><strong>Portefeuille</strong><span>Valeur des actifs valorisables</span></div>
           </div>
           <div class="v3-balance-caption-row">
-            <div class="v3-balance-caption">SOLDE DISPONIBLE</div>
-            <button type="button" class="v3-balance-toggle" (click)="soldeMasque = !soldeMasque" [attr.aria-label]="soldeMasque ? 'Afficher le solde' : 'Masquer le solde'" [attr.aria-pressed]="soldeMasque">
-              <svg *ngIf="!soldeMasque" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
-              <svg *ngIf="soldeMasque" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a15 15 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.5 7 10 7c1.1 0 2.1-.2 3-.5"/></svg>
-            </button>
+            <div class="v3-balance-caption">SOLDE TOTAL DU PORTEFEUILLE</div>
+            <div class="v3-balance-controls">
+              <button type="button" class="v3-balance-toggle" (click)="toggleBalanceVisibility()" [attr.aria-label]="soldeMasque ? 'Afficher le solde' : 'Masquer le solde'" [attr.aria-pressed]="soldeMasque">
+                <svg *ngIf="!soldeMasque" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+                <svg *ngIf="soldeMasque" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M10.6 10.6a2 2 0 0 0 2.8 2.8"/><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a15 15 0 0 1-3.1 3.8M6.2 6.2C3.5 8 2 12 2 12s3.5 7 10 7c1.1 0 2.1-.2 3-.5"/></svg>
+              </button>
+            </div>
           </div>
-          <div class="v3-balance-number" *ngIf="soldeMasque; else v3VisibleBalance" aria-live="polite">•••••• <small>DGV</small></div>
-          <ng-template #v3VisibleBalance>
-            <div class="v3-balance-number" *ngIf="balanceLoading; else v3BalanceValue" aria-live="polite">Actualisation…</div>
-            <ng-template #v3BalanceValue>
-              <div class="v3-balance-number" *ngIf="rpcConnected && soldeDgvDisplay !== '—'; else v3SnapshotOrUnavailable">{{ soldeDgvPresentation }} <small>{{ soldeDgvSymbol }}</small></div>
-              <ng-template #v3SnapshotOrUnavailable>
-                <div class="v3-balance-number" *ngIf="snapshotVisible; else v3Unavailable">{{ soldeDgvPresentation }} <small>DGV</small></div>
-              </ng-template>
-            </ng-template>
-            <ng-template #v3Unavailable><div class="v3-balance-number v3-balance-unavailable">{{ rpcConnected ? (soldeDgvMessage || 'Solde non configuré sur ce réseau') : 'Solde indisponible — réseau déconnecté' }}</div></ng-template>
+          <div class="v3-balance-number" *ngIf="soldeMasque; else visiblePortfolioTotal" aria-live="polite">••••••</div>
+          <ng-template #visiblePortfolioTotal>
+            <div class="v3-balance-number" aria-live="polite">{{ portfolioTotalPresentation }}</div>
           </ng-template>
-          <div
-            class="v3-balance-fiat"
-            *ngIf="!soldeMasque && activeNetworkKey === 'digevra-local' && (rpcConnected || snapshotVisible)"
-            aria-live="polite">
-            <strong *ngIf="dgvUsdEstimatedValue as estimatedValue; else unavailableDgvUsd">
-              {{ estimatedValue }}
-            </strong>
-            <ng-template #unavailableDgvUsd>
-              <span class="v3-balance-fiat-unavailable">Valeur en dollars indisponible</span>
-            </ng-template>
-            <small>Valeur indicative</small>
-          </div>
-          <p class="v3-snapshot-stale" role="status" *ngIf="snapshotVisible && !rpcConnected">
-            Données non actualisées · Dernière synchronisation {{ snapshot?.syncedAt | date:'medium' }} · Bloc {{ snapshot?.lastBlockNumber }}
-          </p>
-          <p class="v3-network-warning" role="status" *ngIf="snapshotWarning">{{ snapshotWarning }}</p>
-          <div class="v3-balance-footer" *ngIf="soldeDgvMessage && rpcConnected">{{ soldeDgvMessage }}</div>
-          <div class="v3-balance-footer" *ngIf="!soldeDgvMessage && rpcConnected && adresseWallet">Solde réel lu depuis la blockchain</div>
+          <p class="v3-balance-footer" role="status" *ngIf="portfolioTotalIsPartial">Total partiel · certains soldes ou prix ne sont pas disponibles.</p>
           <button type="button" class="v3-balance-refresh" (click)="actualiserSolde()" [disabled]="networkSwitchInProgress || balanceLoading" aria-label="Actualiser le solde">Actualiser le solde <span aria-hidden="true">↻</span></button>
-          <p class="v3-network-warning" role="status" *ngIf="modeDemonstration">Mode démonstration : aucun RPC ni indexeur HTTPS n’est configuré. Seul un snapshot vérifié peut rester consultable, avec son état non actualisé; les envois sont désactivés.</p>
         </section>
-        <app-multichain-assets
-          [accounts]="multichainAccounts"
-          [selectedWalletId]="selectedWalletId"
-          (walletSelected)="selectionnerPortefeuilleDepuisMultiChain($event)">
-        </app-multichain-assets>
         <div class="v3-actions" aria-label="Actions du portefeuille">
-          <button type="button" class="v3-action" [disabled]="modeDemonstration || !rpcConnected || activeWalletReadOnly" (click)="ouvrirEnvoi()"><span class="v3-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></span><strong>Envoyer</strong><small>{{ activeWalletReadOnly ? 'Lecture seule' : 'Transférer des DGV' }}</small></button>
-          <button type="button" class="v3-action" (click)="ouvrirReception()"><span class="v3-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14m6-6-6 6-6-6"/></svg></span><strong>Recevoir</strong><small>Obtenir des DGV</small></button>
+          <button type="button" class="v3-action" [disabled]="activeWalletReadOnly" (click)="ouvrirEnvoiDepuisAccueil()"><span class="v3-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></span><strong>Envoyer</strong><small>{{ activeWalletReadOnly ? 'Lecture seule' : 'Sélectionner un actif' }}</small></button>
+          <button type="button" class="v3-action" (click)="ouvrirReception()"><span class="v3-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14m6-6-6 6-6-6"/></svg></span><strong>Recevoir</strong><small>Choisir réseau et actif</small></button>
           <button type="button" class="v3-action v3-coming-soon" disabled aria-label="Swapper, bientôt disponible"><span class="v3-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m7 7 3-3 3 3M4 7h6a4 4 0 0 1 4 4m3 6-3 3-3-3m9 0h-6a4 4 0 0 1-4-4"/></svg></span><strong>Swapper</strong><small>Bientôt disponible</small></button>
           <button type="button" class="v3-action v3-coming-soon" disabled aria-label="Acheter, bientôt disponible"><span class="v3-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14m-7-7h14"/></svg></span><strong>Acheter</strong><small>Bientôt disponible</small></button>
         </div>
-        <section class="card v3-recent">
-          <div class="v3-section-heading">
-            <h2>Historique des transactions</h2>
-            <button type="button" (click)="ouvrirActivite()">Voir tout →</button>
-          </div>
-          <p class="v3-snapshot-stale" role="status" *ngIf="snapshotVisible && !rpcConnected">
-            Historique DIGEVRA non actualisé · Dernière synchronisation
-            {{ snapshot?.syncedAt | date:'medium' }} · Bloc {{ snapshot?.lastBlockNumber }}
-          </p>
-          <p class="v3-snapshot-stale" role="status" *ngIf="transactionsStale && transactionsSyncedAt && rpcConnected">
-            Historique non actualisé · Dernier snapshot vérifié
-            {{ transactionsSyncedAt | date:'medium' }} · Bloc {{ transactionsIndexedThrough }}
-          </p>
-          <p class="v3-snapshot-stale" role="status" *ngIf="transactionsStale && !transactionsSyncedAt && rpcConnected">
-            L’indexeur ne suit pas encore la tête RPC · Dernier bloc indexé {{ transactionsIndexedThrough ?? '—' }}.
-          </p>
-          <p class="v3-empty" *ngIf="transactionsLoading">Chargement de l’historique indexé…</p>
-          <p class="v3-empty" *ngIf="transactionsError">Historique indisponible : {{ transactionsError }}</p>
-          <p class="v3-empty" *ngIf="transactionsState === 'syncing'">
-            Indexation en cours jusqu’au bloc {{ transactionsIndexedThrough ?? '—' }}.
-            Les résultats ne sont pas encore exhaustifs.
-          </p>
-          <p class="v3-empty" *ngIf="transactionsState === 'ready' && !transactionsHistoryComplete">
-            Indexation prête, mais historique partiel depuis le bloc configuré.
-          </p>
-          <p class="v3-empty" *ngIf="transactionsState === 'starting'">
-            L’indexeur démarre; aucun historique exhaustif n’est encore disponible.
-          </p>
-          <p class="v3-empty" *ngIf="!transactionsLoading && !transactionsError && transactions.length === 0 && transactionsHistoryComplete">
-            Aucune transaction native indexée pour cette adresse jusqu’au bloc {{ transactionsIndexedThrough }}.
-          </p>
-          <p class="v3-empty" *ngIf="!transactionsLoading && !transactionsError && transactionsState === 'idle'">
-            Historique non chargé.
-          </p>
-          <div class="v3-tx" *ngFor="let tx of transactions | slice:0:4">
-            <span class="v3-tx-icon" [class.sent]="estEnvoyee(tx)" [class.received]="!estEnvoyee(tx)" aria-hidden="true">{{ estEnvoyee(tx) ? '↑' : '↓' }}</span>
-            <div class="v3-tx-copy">
-              <strong>{{ estEnvoyee(tx) ? 'Envoi' : 'Réception' }}</strong>
-              <small class="v3-tx-address"><span>De</span><code [title]="tx.from || 'Adresse masquée'" [attr.aria-label]="tx.from ? 'Adresse de provenance ' + tx.from : 'Adresse de provenance masquée'">{{ tx.from ? raccourcirAdresse(tx.from) : 'Adresse masquée' }}</code></small>
-              <small class="v3-tx-address"><span>Vers</span><code [title]="tx.to || 'Adresse indisponible'" [attr.aria-label]="'Adresse de destination ' + (tx.to || 'indisponible')">{{ tx.to ? raccourcirAdresse(tx.to) : 'Adresse indisponible' }}</code></small>
-              <small>Bloc {{ tx.blockNumber }} · {{ obtenirDate(tx) | date:'short' }}</small>
-              <small><span class="v3-tx-status" [class.failed]="tx.status !== 1">{{ tx.status === 1 ? 'Confirmée' : 'Échouée' }}</span> · Frais : {{ tx.feeDgv }} DGV</small>
-            </div>
-            <button type="button" class="v3-tx-value" [class.sent]="estEnvoyee(tx)" [class.received]="!estEnvoyee(tx)" (click)="ouvrirTransaction(tx.hash)" [attr.aria-label]="'Voir la transaction de ' + (estEnvoyee(tx) ? 'envoi' : 'réception') + ' de ' + tx.valueDgv + ' DGV'">
-              {{ estEnvoyee(tx) ? '-' : '+' }}{{ tx.valueDgv }} DGV
-            </button>
-          </div>
-        </section>
+        <app-crypto-asset-list
+          [assets]="cryptoAssets"
+          [markets]="cryptoMarkets"
+          [balances]="cryptoBalances"
+          [digevraIndicativeRate]="dgvUsdIndicativeRate"
+          (selected)="ouvrirCryptoAsset($event)">
+        </app-crypto-asset-list>
       </div>
     </div>
-    <aside class="v3-secondary-column" aria-label="DIGEVRA Explorer">
-      <section class="v3-explorer-banner">
-        <div class="v3-explorer-art" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="m24 3 18 10.5v21L24 45 6 34.5v-21L24 3Z"/><path d="m15 17 9-5 9 5v14l-9 5-9-5V17Z"/><path d="m15 17 9 5 9-5M24 22v14"/></svg></div>
-        <div class="v3-explorer-copy"><span>DIGEVRA EXPLORER</span><strong>Explorez l’écosystème DIGEVRA.</strong><small>DApps, NFTs, Paiements et plus encore.</small></div>
-        <button type="button" [disabled]="!explorerUrl" (click)="ouvrirExplorer()">Explorer maintenant <span aria-hidden="true">→</span></button>
-      </section>
-    </aside>
   </main>
 
   <!-- =========================
@@ -365,6 +308,34 @@
     </section>
 
     <section class="card activity-full">
+
+      <div class="activity-filter-bar" aria-label="Filtres d’activité">
+        <label>
+          Type
+          <select [(ngModel)]="activityFilter">
+            <option value="all">Toutes les transactions</option>
+            <option value="sent">Envoyées</option>
+            <option value="received">Reçues</option>
+            <option value="pending">En attente</option>
+            <option value="confirmed">Confirmées</option>
+            <option value="failed">Échouées</option>
+          </select>
+        </label>
+        <label>
+          Actif
+          <select [(ngModel)]="activityAssetFilter">
+            <option value="all">Tous les actifs</option>
+            <option value="DGV">DGV — DIGEVRA</option>
+          </select>
+        </label>
+        <label>
+          Réseau
+          <select [(ngModel)]="activityNetworkFilter">
+            <option value="all">Tous les réseaux</option>
+            <option value="digevra">DIGEVRA Mainnet</option>
+          </select>
+        </label>
+      </div>
 
       <div
         *ngIf="!walletConnecte"
@@ -403,7 +374,7 @@
       </div>
 
       <div
-        *ngFor="let tx of transactions"
+        *ngFor="let tx of filteredTransactions"
         class="activity-row"
       >
 
@@ -462,66 +433,81 @@
       </nav>
 
     </section>
+    @defer (when vueActive === 'activite') {
+      <app-multichain-assets
+        [accounts]="multichainAccounts"
+        [selectedWalletId]="selectedWalletId"
+        (walletSelected)="selectionnerPortefeuilleDepuisMultiChain($event)">
+      </app-multichain-assets>
+    } @placeholder {
+      <p class="empty-state" aria-live="polite">Chargement des comptes multichaînes…</p>
+    }
 
   </main>
 
+  <main *ngIf="vueActive === 'nft'" class="content">
+    <section class="page-title">
+      <div>
+        <h1>NFT</h1>
+        <p>Cette fonctionnalité sera bientôt disponible.</p>
+      </div>
+    </section>
+  </main>
+
+  @defer (when panneauTransfert === 'recevoir') {
+    <app-receive-modal
+      [isOpen]="panneauTransfert === 'recevoir'"
+      [assets]="cryptoAssets"
+      [networks]="receiveNetworkConfigurations"
+      [selectedAsset]="selectedCryptoAsset"
+      [addressResolver]="resolveCryptoReceiveAddress"
+      (selectedAssetChange)="selectedCryptoAsset = $event"
+      (unlockRequested)="ouvrirWallet()"
+      (closed)="fermerTransfert()">
+    </app-receive-modal>
+  }
+
   <div
-    *ngIf="panneauTransfert === 'recevoir'"
+    *ngIf="panneauTransfert === 'selectionner-token'"
     class="transfer-modal"
   >
-    <section
-      class="transfer-modal-card"
-      aria-labelledby="receive-title"
-    >
-      <button
-        type="button"
-        class="modal-close"
-        aria-label="Fermer"
-        (click)="fermerTransfert()"
-      >
-        ×
-      </button>
+    <section class="transfer-modal-card send-selector-card" aria-labelledby="send-selector-title">
+      <button type="button" class="modal-close" aria-label="Fermer" (click)="fermerTransfert()">×</button>
+      <h2 id="send-selector-title">Sélectionner le token</h2>
+      <label for="send-asset-search">Rechercher un actif</label>
+      <input id="send-asset-search" type="search" [(ngModel)]="sendAssetSearch" placeholder="Nom ou symbole" autocomplete="off" />
+      <div class="send-asset-options" role="list">
+        <button type="button" class="send-asset-option" role="listitem"
+          *ngFor="let asset of sendTokenOptions" (click)="choisirTokenEnvoi(asset)">
+          <img [src]="asset.logoUrl" [alt]="''" width="38" height="38" />
+          <span><strong>{{ asset.name }} <small>{{ asset.symbol }}</small></strong>
+            <small>{{ sendTokenNetworkLabel(asset.symbol) }}</small></span>
+          <span class="send-asset-value"><strong>{{ sendTokenBalancePresentation(asset.symbol) }}</strong>
+            <small>{{ sendTokenValuePresentation(asset.symbol) }}</small></span>
+        </button>
+        <p *ngIf="sendTokenOptions.length === 0" class="available-balance">Aucun actif ne correspond à la recherche.</p>
+      </div>
+    </section>
+  </div>
 
-      <h2 id="receive-title">Recevoir des DGV</h2>
-      <p>Scannez le QR code ou copiez votre adresse DIGEVRA.</p>
-
-      <p
-        *ngIf="messageTransaction"
-        class="transaction-message"
-        [class.transaction-success]="transactionStatus === 'confirmed'"
-        [class.transaction-pending]="transactionStatus === 'pending'"
-        [class.transaction-failed]="transactionStatus === 'failed'"
-        aria-live="polite"
-      >
-        {{ messageTransaction }}
-      </p>
-
-      <img
-        *ngIf="qrCodeDataUrl"
-        [src]="qrCodeDataUrl"
-        class="receive-qr"
-        alt="QR code DIGEVRA"
-      />
-
-      <div class="receive-address">
-        <code>{{ adresseWallet }}</code>
-        <button
-          type="button"
-          (click)="copierAdresse()"
-        >
-          Copier
+  <div
+    *ngIf="panneauTransfert === 'selectionner-reseau'"
+    class="transfer-modal"
+  >
+    <section class="transfer-modal-card send-selector-card" aria-labelledby="send-network-title">
+      <button type="button" class="modal-close" aria-label="Fermer" (click)="fermerTransfert()">×</button>
+      <button type="button" class="send-selector-back" (click)="retourSelectionTokens()">← Retour aux tokens</button>
+      <h2 id="send-network-title">Sélectionner le réseau · {{ selectedSendAsset?.symbol }}</h2>
+      <p class="available-balance">Choisissez une chaîne compatible. Ce choix ne réalise pas de transfert interchaîne.</p>
+      <div class="send-asset-options" role="list">
+        <button type="button" class="send-asset-option" role="listitem"
+          *ngFor="let asset of sendNetworkOptions" (click)="choisirReseauEnvoi(asset)">
+          <img [src]="asset.logoUrl" [alt]="''" width="38" height="38" />
+          <span><strong>{{ asset.networkName }}</strong><small>{{ asset.name }} · {{ asset.standard | uppercase }}</small></span>
+          <span class="send-asset-value"><strong>{{ cryptoBalances[asset.id] || 'Solde indisponible' }} {{ asset.symbol }}</strong>
+            <small>{{ sendAssetValuePresentation(asset) }}</small></span>
         </button>
       </div>
-
-      <p
-        *ngIf="messageCopie"
-        class="transaction-message"
-        aria-live="polite"
-      >
-        {{ messageCopie }}
-      </p>
-
-      <span class="network-label">{{ nomReseau }} · DGV</span>
     </section>
   </div>
 
@@ -537,13 +523,14 @@
         type="button"
         class="modal-close"
         aria-label="Fermer"
-        [disabled]="transactionEnCours"
+        [disabled]="(transactionEnCours && transactionStatus !== 'estimating') || transactionStatus === 'pending' || transactionStatus === 'broadcasting'"
         (click)="fermerTransfert()"
       >
         ×
       </button>
 
-      <h2 id="send-title">Envoyer des DGV</h2>
+      <h2 id="send-title">Envoyer des {{ selectedSendAsset?.symbol || soldeDgvSymbol }}</h2>
+      <button type="button" class="send-selector-back" (click)="retourSelectionEnvoi()">← Changer d’actif ou de réseau</button>
 
       <label for="dapp-recipient">Adresse destinataire</label>
       <input
@@ -551,13 +538,25 @@
         type="text"
         [(ngModel)]="adresseDestinataire"
         (ngModelChange)="invaliderPreparationTransfert()"
-        placeholder="0x..."
+        [placeholder]="sendAddressPlaceholder"
         autocomplete="off"
-        [disabled]="transactionEnCours"
+        [disabled]="transactionEnCours || transactionStatus === 'pending' || transactionStatus === 'broadcasting'"
       />
 
       <label for="dapp-amount">Montant</label>
-      <div class="amount-input">
+      <div class="amount-input" *ngIf="selectedSendIsEvm">
+        <input
+          id="dapp-amount"
+          type="text"
+          inputmode="decimal"
+          [(ngModel)]="montantEnvoiTexte"
+          (ngModelChange)="invaliderPreparationTransfert()"
+          autocomplete="off"
+          [disabled]="transactionEnCours"
+        />
+        <strong>{{ selectedSendAsset?.symbol }}</strong>
+      </div>
+      <div class="amount-input" *ngIf="!selectedSendIsEvm">
         <input
           id="dapp-amount"
           type="number"
@@ -567,14 +566,17 @@
           step="0.000001"
           [disabled]="transactionEnCours"
         />
-        <strong>DGV</strong>
+        <strong>{{ selectedSendAsset?.symbol || soldeDgvSymbol }}</strong>
       </div>
 
       <p class="available-balance">
-        Solde du Wallet connecté : {{ soldeDgvDisplay }} {{ soldeDgvSymbol }}
+        Réseau : {{ selectedSendAsset?.networkName || nomReseau }} · Solde : {{ selectedSendBalancePresentation }} {{ selectedSendAsset?.symbol || soldeDgvSymbol }}
       </p>
-      <p class="available-balance">
+      <p class="available-balance" *ngIf="!selectedSendAsset || selectedSendAsset.id === 'dgv-digevra'">
         DGV est envoyé comme monnaie native. La signature est effectuée par le portefeuille local déverrouillé qui détient les fonds; la session DApp ne signe pas à sa place.
+      </p>
+      <p class="available-balance" *ngIf="selectedSendAsset && selectedSendAsset.id !== 'dgv-digevra' && !selectedSendIsEvm">
+        La préparation et la signature ne sont pas implémentées pour cet actif. Aucune transaction ne sera signée ni diffusée.
       </p>
 
       <p
@@ -591,11 +593,40 @@
       <button
         type="button"
         class="confirm-transfer"
-        [disabled]="transactionEnCours || !rpcConnected || transactionStatus === 'pending'"
+        [disabled]="transactionEnCours || (selectedSendAsset?.id === 'dgv-digevra' && !rpcConnected) || transactionStatus === 'pending' || transactionStatus === 'broadcasting'"
         (click)="preparerEnvoi()"
       >
-        {{ transactionStatus === 'pending' ? 'Transaction en attente de confirmation' : (transactionEnCours ? 'Vérification en cours...' : 'Vérifier le transfert') }}
+        {{ transactionStatus === 'pending' ? 'Transaction en attente de confirmation' : (transactionStatus === 'estimating' ? 'Estimation des frais en cours...' : (transactionEnCours ? 'Vérification en cours...' : (selectedSendIsEvm ? 'Estimer les frais et continuer' : 'Continuer'))) }}
       </button>
+
+      <section
+        *ngIf="preparedEvmTransfer as transfer"
+        class="transfer-summary"
+        aria-label="Récapitulatif du transfert EVM"
+      >
+        <h3>Vérifiez votre transaction</h3>
+        <p><span>Réseau</span><strong>{{ transfer.networkName }} · Chain ID {{ transfer.chainId }}</strong></p>
+        <p><span>De</span><code>{{ transfer.sender }}</code></p>
+        <p><span>Vers</span><code>{{ transfer.recipient }}</code></p>
+        <p><span>Montant</span><strong>{{ transfer.amountText }} {{ transfer.symbol }}</strong></p>
+        <p><span>Solde de l’actif</span><strong>{{ formatEvmAmount(transfer.assetBalance, transfer.decimals) }} {{ transfer.symbol }}</strong></p>
+        <p><span>Frais maximum estimés</span><strong>{{ formatEvmAmount(transfer.estimatedFee, transfer.nativeDecimals) }} {{ transfer.nativeSymbol }}</strong></p>
+        <p><span>Solde natif pour les frais</span><strong>{{ formatEvmAmount(transfer.nativeBalance, transfer.nativeDecimals) }} {{ transfer.nativeSymbol }}</strong></p>
+        <p><span>Gas estimé</span><strong>{{ transfer.gasLimit.toString() }}</strong></p>
+        <p><span>Tarification</span><strong>{{ transfer.eip1559 ? 'EIP-1559' : 'Legacy' }}</strong></p>
+        <p><span>Nonce</span><strong>{{ transfer.nonce }}</strong></p>
+        <p class="available-balance">
+          La confirmation déclenche la signature locale et la diffusion Mainnet. Vérifiez attentivement les détails : cette action est irréversible.
+        </p>
+        <button
+          type="button"
+          class="confirm-transfer"
+          [disabled]="transactionEnCours || transactionStatus === 'pending' || transactionStatus === 'broadcasting'"
+          (click)="confirmerEtEnvoyer()"
+        >
+          {{ transactionStatus === 'broadcasting' ? 'Diffusion en cours...' : (transactionStatus === 'pending' ? 'Transaction en attente de confirmation' : (transactionEnCours ? 'Signature en cours...' : 'Confirmer, signer et diffuser')) }}
+        </button>
+      </section>
 
       <section
         *ngIf="preparedTransfer as transfer"
@@ -612,20 +643,28 @@
         <button
           type="button"
           class="confirm-transfer"
-          [disabled]="transactionEnCours || transactionStatus === 'pending'"
+          [disabled]="transactionEnCours || transactionStatus === 'pending' || transactionStatus === 'broadcasting'"
           (click)="confirmerEtEnvoyer()"
         >
-          {{ transactionStatus === 'pending' ? 'Transaction en attente de confirmation' : (transactionEnCours ? 'Signature / diffusion en cours...' : 'Confirmer et envoyer') }}
+          {{ transactionStatus === 'broadcasting' ? 'Diffusion en cours...' : (transactionStatus === 'pending' ? 'Transaction en attente de confirmation' : (transactionEnCours ? 'Signature en cours...' : 'Confirmer et envoyer')) }}
         </button>
       </section>
 
       <button
-        *ngIf="dernierHashTransaction"
+        *ngIf="dernierHashTransaction && !selectedSendIsEvm && transactionStatus !== 'broadcasting'"
         type="button"
         class="tx-hash-link"
         (click)="ouvrirTransaction(dernierHashTransaction)"
       >
         {{ transactionStatus === 'confirmed' ? 'Consulter la transaction confirmée dans DIGEVRA Explorer' : 'Suivre la transaction dans DIGEVRA Explorer' }}
+      </button>
+      <button
+        *ngIf="dernierHashTransaction && selectedSendIsEvm && transactionStatus !== 'broadcasting'"
+        type="button"
+        class="tx-hash-link"
+        (click)="ouvrirTransactionEvm(dernierHashTransaction)"
+      >
+        {{ transactionStatus === 'confirmed' ? 'Consulter la transaction confirmée dans l’explorateur' : 'Suivre la transaction dans l’explorateur' }}
       </button>
     </section>
   </div>
@@ -694,6 +733,37 @@
       <section class="card">
 
         <h3>
+          Profil utilisateur
+        </h3>
+
+        <div class="profile-edit-row">
+          <label for="digevra-profile-name">Nom d’utilisateur</label>
+          <input
+            id="digevra-profile-name"
+            type="text"
+            maxlength="64"
+            [ngModel]="profileUsername"
+            (ngModelChange)="profileUsername = $event"
+            placeholder="Votre nom" />
+          <button type="button" (click)="modifierNomUtilisateur(profileUsername)">Enregistrer</button>
+        </div>
+
+      </section>
+
+      <section class="card profile-security-card">
+        <h3>Sécurité</h3>
+        <p *ngIf="!recoverySaved" class="recovery-security-reminder">
+          Sécurisez votre portefeuille en sauvegardant votre phrase de récupération.
+        </p>
+        <p *ngIf="recoverySaved" class="recovery-security-confirmed">
+          Sauvegarde de la phrase confirmée sur cet appareil.
+        </p>
+        <button type="button" (click)="ouvrirPhraseRecuperation()">Sauvegarder ma phrase de récupération</button>
+      </section>
+
+      <section class="card">
+
+        <h3>
           Wallet
         </h3>
 
@@ -732,15 +802,38 @@
 
     </div>
 
+    <div class="recovery-modal" *ngIf="recoveryViewOpen" role="dialog" aria-modal="true" aria-labelledby="recovery-title">
+      <section class="recovery-modal-card">
+        <button type="button" class="modal-close" aria-label="Fermer" (click)="fermerPhraseRecuperation()">×</button>
+        <h2 id="recovery-title">Phrase de récupération</h2>
+        <p class="recovery-warning">Ne partagez jamais ces mots. Toute personne qui les possède peut contrôler les fonds.</p>
+        <div *ngIf="!recoveryPhrase">
+          <input type="password" [(ngModel)]="recoveryAuthPassword" placeholder="Mot de passe du portefeuille" autocomplete="current-password" />
+          <button type="button" [disabled]="!recoveryAuthPassword" (click)="authentifierPhraseRecuperation()">Réauthentifier</button>
+        </div>
+        <div *ngIf="recoveryPhrase">
+          <ol class="recovery-words-list">
+            <li *ngFor="let word of recoveryPhrase.split(' ')" [attr.value]="recoveryPhrase.split(' ').indexOf(word) + 1">{{ word }}</li>
+          </ol>
+          <p>Vérification : mot numéro {{ recoveryVerificationIndex + 1 }}</p>
+          <input type="text" [(ngModel)]="recoveryVerificationAnswer" autocomplete="off" spellcheck="false" placeholder="Saisissez ce mot" (ngModelChange)="verifierMotRecuperation($event)" />
+          <label><input type="checkbox" [(ngModel)]="recoveryAcknowledged" [disabled]="!recoveryVerified" /> J’ai sauvegardé les 12 mots hors ligne.</label>
+          <button type="button" [disabled]="!recoveryAcknowledged || !recoveryVerified" (click)="confirmerSauvegarde()">Confirmer la sauvegarde</button>
+        </div>
+      </section>
+    </div>
+
   </main>
 
   <nav class="v3-mobile-nav" aria-label="Navigation principale">
     <button type="button" [class.active]="vueActive === 'wallet'" [attr.aria-current]="vueActive === 'wallet' ? 'page' : null" (click)="ouvrirWalletView()"><span aria-hidden="true">⌂</span>Accueil</button>
-    <button type="button" [class.active]="vueActive === 'activite'" [attr.aria-current]="vueActive === 'activite' ? 'page' : null" (click)="ouvrirActivite()"><span aria-hidden="true">◷</span>Portefeuille</button>
-    <button type="button" (click)="afficherBientotDisponible('NFT')"><span aria-hidden="true">◇</span>NFT</button>
+    <button type="button" [class.active]="vueActive === 'activite'" [attr.aria-current]="vueActive === 'activite' ? 'page' : null" (click)="ouvrirActivite()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h16"/><circle cx="7" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg>Activité</button>
+    <button type="button" [class.active]="vueActive === 'nft'" [attr.aria-current]="vueActive === 'nft' ? 'page' : null" (click)="ouvrirNft()"><span aria-hidden="true">◇</span>NFT</button>
+    <button type="button" class="v3-explorer-nav" [class.active]="explorerOpened" aria-label="Ouvrir DIGEVRA Explorer" [attr.aria-pressed]="explorerOpened" (click)="ouvrirExplorer()"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg><span>Explorer</span></button>
     <button type="button" [class.active]="vueActive === 'parametres'" [attr.aria-current]="vueActive === 'parametres' ? 'page' : null" (click)="ouvrirParametres()"><span aria-hidden="true">•••</span>Plus</button>
   </nav>
 
 </div>
+<router-outlet></router-outlet>
 
 </div>

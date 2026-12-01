@@ -1,0 +1,46 @@
+<div class="transfer-modal" *ngIf="isOpen">
+  <section class="transfer-modal-card" aria-labelledby="receive-title">
+    <button type="button" class="modal-close" aria-label="Fermer" (click)="closed.emit()">×</button>
+    <h2 id="receive-title">Recevoir {{ currentAsset?.symbol || 'un actif' }}</h2>
+    <p>Choisissez le réseau et l’actif, puis utilisez uniquement l’adresse affichée.</p>
+
+    <label for="receive-network">Réseau</label>
+    <select id="receive-network" [ngModel]="networkId" (ngModelChange)="onNetworkChange($event)">
+      <option *ngFor="let network of networkOptions" [ngValue]="network.id">{{ network.networkName }}</option>
+    </select>
+
+    <label for="receive-asset">Actif</label>
+    <select id="receive-asset" [ngModel]="assetId" (ngModelChange)="onAssetChange($event)">
+      <option *ngFor="let asset of networkAssets" [ngValue]="asset.id">
+        {{ asset.name }} · {{ asset.symbol }} · {{ asset.standard | uppercase }}
+      </option>
+    </select>
+
+    <p *ngIf="qrLoading" class="transaction-message" role="status">Génération du QR code…</p>
+    <p *ngIf="qrError" class="transaction-message" role="alert">{{ qrError }}</p>
+    <button *ngIf="qrError && address" type="button" class="confirm-transfer" (click)="generateQr()">
+      Réessayer le QR code
+    </button>
+    <button *ngIf="qrError && !address" type="button" class="confirm-transfer" (click)="requestUnlock()">
+      Déverrouiller pour accéder à ce compte
+    </button>
+
+    <img
+      *ngIf="qrCodeDataUrl"
+      [src]="qrCodeDataUrl"
+      class="receive-qr"
+      [alt]="'QR code de réception ' + (currentAsset?.symbol || '')"
+    />
+
+    <div class="receive-address">
+      <code>{{ address || 'Adresse indisponible pour ce portefeuille' }}</code>
+      <button type="button" [disabled]="!address" (click)="copyAddress()">Copier</button>
+      <button type="button" [disabled]="!address" (click)="shareAddress()">Partager</button>
+    </div>
+    <p *ngIf="copyMessage" class="transaction-message" aria-live="polite">{{ copyMessage }}</p>
+    <p class="receive-network-warning" role="note" *ngIf="currentAsset">
+      Réseau : <strong>{{ currentAsset.networkName }}</strong> · Actif : <strong>{{ currentAsset.symbol }}</strong>.
+      N’envoyez que cet actif via ce réseau. Un transfert sur un autre réseau peut être perdu.
+    </p>
+  </section>
+</div>

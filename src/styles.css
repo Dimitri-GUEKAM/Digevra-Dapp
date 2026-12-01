@@ -14,6 +14,7 @@ body {
 .modal-close:disabled{cursor:not-allowed;opacity:.5}
 .transfer-modal-card label{display:block;margin:20px 0 7px;color:#aebbd2}
 .transfer-modal-card input{width:100%;padding:14px;border:1px solid #294a7a;border-radius:12px;background:#071326;color:white}
+.transfer-modal-card select{width:100%;padding:14px;border:1px solid #294a7a;border-radius:12px;background:#071326;color:white}
 .amount-input{display:flex;align-items:center;gap:12px}
 .amount-input strong{padding:13px 16px;border-radius:11px;background:#142744}
 .available-balance{color:#91a4c4}
@@ -27,5 +28,7 @@ body {
 .receive-address{display:flex;align-items:center;gap:10px;padding:12px;border-radius:12px;background:#071326}
 .receive-address code{flex:1;overflow-wrap:anywhere;color:#9bc8ff}
 .receive-address button{flex-shrink:0;border:0;padding:10px 14px;border-radius:9px;background:#1d68d8;color:white}
+.receive-address button:disabled{cursor:not-allowed;opacity:.5}
+.receive-network-warning{margin:14px 0 0;padding:12px;border:1px solid rgba(187,142,237,.25);border-radius:12px;background:rgba(95,54,132,.12);color:#d8c6e8;font-size:13px;line-height:1.5}
 .network-label{display:block;margin-top:17px;text-align:center;color:#8499bb}
 .tx-hash-link{display:block;margin:14px auto 0;border:0;background:transparent;color:#8fc7ff;text-decoration:underline}

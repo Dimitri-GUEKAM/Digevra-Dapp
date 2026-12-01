@@ -3,6 +3,8 @@ import { BitcoinApiAdapter } from '../adapters/bitcoin.adapter';
 import { ChainAdapter } from '../adapters/chain-adapter';
 import { EvmChainAdapter } from '../adapters/evm.adapter';
 import { SolanaRpcAdapter } from '../adapters/solana.adapter';
+import { TronApiAdapter } from '../adapters/tron.adapter';
+import type { IndexedTransaction } from '../../indexer.service';
 import {
   MultiChainNetworkConfig,
   MultiChainNetworkId,
@@ -19,7 +21,8 @@ export class MultiChainService {
   private readonly adapters: Record<string, ChainAdapter> = {
     'bitcoin-api': new BitcoinApiAdapter(),
     'evm-rpc': new EvmChainAdapter(),
-    'solana-rpc': new SolanaRpcAdapter()
+    'solana-rpc': new SolanaRpcAdapter(),
+    'tron-api': new TronApiAdapter()
   };
 
   getNetwork(id: MultiChainNetworkId): MultiChainNetworkConfig {
@@ -51,6 +54,19 @@ export class MultiChainService {
       throw new Error(`Les tokens ne sont pas pris en charge sur ${network.name}.`);
     }
     return adapter.getTokenBalance(network, address, token);
+  }
+
+  getTransactions(
+    id: MultiChainNetworkId,
+    address: string,
+    token?: TokenConfig
+  ): Promise<IndexedTransaction[]> {
+    const network = this.getNetwork(id);
+    const adapter = this.adapterFor(network);
+    if (!adapter.getTransactions) {
+      throw new Error(`L’historique n’est pas pris en charge sur ${network.name}.`);
+    }
+    return adapter.getTransactions(network, address, token);
   }
 
   private adapterFor(network: MultiChainNetworkConfig): ChainAdapter {

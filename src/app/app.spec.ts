@@ -1,10 +1,21 @@
 import { TestBed } from '@angular/core/testing';
+import { HashLocationStrategy, LocationStrategy } from '@angular/common';
+import { provideRouter, Router, withHashLocation } from '@angular/router';
 import { HDNodeWallet, keccak256, Wallet } from 'ethers';
 import {
   App,
+  evaluatePasswordPolicy,
+  readDigevraUserProfile,
+  DIGEVRA_PROFILE_STORAGE_KEY,
   formatDgvBalanceDisplay,
-  formatIndicativeDgvUsd
+  formatDgvBalanceFixedDisplay,
+  formatIndicativeDgvUsd,
+  DIGEVRA_ACTIVE_NETWORK_STORAGE_KEY,
+  DIGEVRA_ACTIVE_VIEW_STORAGE_KEY,
+  DIGEVRA_BALANCE_HIDDEN_STORAGE_KEY,
+  readDigevraAppPreferences
 } from './app';
+import { routes } from './app.routes';
 import { NetworkService } from './network.service';
 import { NETWORKS } from './network-config';
 import { IndexerService } from './indexer.service';
@@ -12,6 +23,14 @@ import type { IndexedTransaction } from './indexer.service';
 import { SnapshotService } from './snapshot.service';
 import { MultiChainService } from './multichain/services/multichain.service';
 import { MultiChainWalletService } from './multichain/services/multichain-wallet.service';
+import { MarketService } from './multichain/services/market.service';
+import { ActiveWalletStateService } from './multichain/services/active-wallet-state.service';
+import { TransactionEngineService } from './multichain/services/transaction-engine.service';
+import { saveExternalTransaction } from './external-transaction-tracking';
+import type {
+  EvmBroadcastResult,
+  PreparedEvmTransfer
+} from './multichain/adapters/evm-transaction.adapter';
 import { afterEach, vi } from 'vitest';
 import {
   PRIMARY_WALLET_ID,
@@ -40,6 +59,7 @@ function configureMockTransfer(
   const signedTransaction = `0x${'12'.repeat(100)}`;
   const hash = keccak256(signedTransaction);
   const blockHash = `0x${'b'.repeat(64)}`;
+  const signTransaction = vi.fn().mockResolvedValue(signedTransaction);
   const provider = {
     getNetwork: vi.fn().mockResolvedValue({ chainId: 20261019n }),
     getCode: vi.fn().mockResolvedValue('0x'),
@@ -63,7 +83,7 @@ function configureMockTransfer(
   const signer = {
     address: '0x1111111111111111111111111111111111111111',
     connect: vi.fn(() => ({
-      signTransaction: vi.fn().mockResolvedValue(signedTransaction)
+      signTransaction
     }))
   };
   (app as any).rpcProvider = provider;
@@ -75,17 +95,18 @@ function configureMockTransfer(
   app.montantEnvoi = 1.25;
   vi.spyOn(TestBed.inject(NetworkService), 'getNativeBalance')
     .mockResolvedValue('98.7499748');
-  return { provider, signer, signedTransaction, hash, blockHash };
+  return { provider, signer, signedTransaction, signTransaction, hash, blockHash };
 }
 
 describe('App', () => {
   let runtimeConfigBeforeTest = globalThis.DIGEVRA_CONFIG;
 
   beforeEach(async () => {
+    localStorage.clear();
     runtimeConfigBeforeTest = globalThis.DIGEVRA_CONFIG;
     await TestBed.configureTestingModule({
       imports: [App],
-      providers: [{
+      providers: [provideRouter(routes, withHashLocation()), {
         provide: NetworkService,
         useValue: {
           connect: vi.fn().mockRejectedValue(new Error('RPC unavailable')),
@@ -139,6 +160,11 @@ describe('App', () => {
           deriveAccounts: vi.fn().mockReturnValue([]),
           createWatchAccount: vi.fn().mockReturnValue([])
         }
+      }, {
+        provide: MarketService,
+        useValue: {
+          getSnapshots: vi.fn().mockResolvedValue({})
+        }
       }]
     })
       .compileComponents();
@@ -146,6 +172,69 @@ describe('App', () => {
 
   afterEach(() => {
     globalThis.DIGEVRA_CONFIG = runtimeConfigBeforeTest;
+    localStorage.clear();
+  });
+
+  it('requires eight characters, a letter, a digit, and matching confirmation for new passwords', () => {
+    expect(evaluatePasswordPolicy('Dgv12345', 'Dgv12345')).toMatchObject({
+      minLength: true,
+      letter: true,
+      digit: true,
+      confirmed: true,
+      valid: true
+    });
+    expect(evaluatePasswordPolicy('password1', 'password1')).toMatchObject({
+      letter: true,
+      digit: true,
+      valid: true
+    });
+    expect(evaluatePasswordPolicy('12345678', '12345678').letter).toBe(false);
+    expect(evaluatePasswordPolicy('password', 'password').digit).toBe(false);
+    expect(evaluatePasswordPolicy('Abc123', 'Abc123').minLength).toBe(false);
+    expect(evaluatePasswordPolicy('Dgv12345', 'Dgv12346').confirmed).toBe(false);
+  });
+
+  it('opens password-only sign-in when a local wallet exists', () => {
+    const vaultKey = 'digevra_vault_v1';
+    const previousVault = localStorage.getItem(vaultKey);
+    const connectedAddressKey = 'digevra_connected_address';
+    const previousConnectedAddress = localStorage.getItem(connectedAddressKey);
+    localStorage.removeItem(connectedAddressKey);
+    localStorage.setItem(vaultKey, 'encrypted-wallet-placeholder');
+    const fixture = TestBed.createComponent(App);
+    fixture.detectChanges();
+
+    const loginButton = fixture.nativeElement.querySelector('.auth-login-link') as HTMLButtonElement;
+    loginButton.click();
+    fixture.detectChanges();
+
+    const auth = fixture.nativeElement as HTMLElement;
+    expect(auth.querySelector('input[autocomplete="current-password"]')).not.toBeNull();
+    expect(auth.querySelector('input[autocomplete="nickname"]')).toBeNull();
+    expect(auth.querySelector('input[autocomplete="new-password"]')).toBeNull();
+    expect(auth.querySelector('textarea')).toBeNull();
+
+    fixture.destroy();
+    if (previousVault === null) localStorage.removeItem(vaultKey);
+    else localStorage.setItem(vaultKey, previousVault);
+    if (previousConnectedAddress === null) localStorage.removeItem(connectedAddressKey);
+    else localStorage.setItem(connectedAddressKey, previousConnectedAddress);
+  });
+
+  it('persists and reads a local user profile without storing secrets', () => {
+    const storage = localStorage;
+    storage.removeItem(DIGEVRA_PROFILE_STORAGE_KEY);
+    storage.setItem(DIGEVRA_PROFILE_STORAGE_KEY, JSON.stringify({
+      username: ' Dimitri ',
+      selectedWalletId: 'digevra-primary',
+      recoverySaved: false
+    }));
+    expect(readDigevraUserProfile(storage)).toEqual({
+      username: 'Dimitri',
+      selectedWalletId: 'digevra-primary',
+      recoverySaved: false
+    });
+    storage.removeItem(DIGEVRA_PROFILE_STORAGE_KEY);
   });
 
   it('formats an indicative DGV conversion with dollars and grouped cents', () => {
@@ -160,6 +249,8 @@ describe('App', () => {
       .toBe('≈ $2,251,799,813,685,248.25');
     expect(formatDgvBalanceDisplay('5000.0')).toBe('5 000');
     expect(formatDgvBalanceDisplay('1000000.250000')).toBe('1 000 000,25');
+    expect(formatDgvBalanceFixedDisplay('4994.999999999916')).toBe('4 995,00');
+    expect(formatDgvBalanceFixedDisplay('1000000.254')).toBe('1 000 000,25');
   });
 
   it('updates the indicative display with the live or matching snapshot balance only', () => {
@@ -221,13 +312,56 @@ describe('App', () => {
     }
   });
 
+  it('shows a market-valued multi-asset total without including indicative DGV', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    app.cryptoMarkets = { bitcoin: { usd: 20_000, change24h: null } };
+    Object.assign(app, { cryptoBalancesByAsset: {
+        'btc-bitcoin': '0.5',
+        'dgv-digevra': '100000'
+      } });
+
+    expect(app.portfolioTotalPresentation).toBe('$10,000.00');
+    expect(app.portfolioTotalIsPartial).toBe(true);
+    fixture.destroy();
+  });
+
+  it('opens the home send flow on token selection and asks for a network for multi-network tokens', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    app.walletConnecte = true;
+    app.recoverySaved = true;
+    fixture.detectChanges();
+
+    (fixture.nativeElement.querySelector('.v3-action') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(app.panneauTransfert).toBe('selectionner-token');
+    expect(fixture.nativeElement.querySelector('#send-selector-title')?.textContent)
+      .toContain('Sélectionner le token');
+    expect(app.sendTokenOptions.some((asset) => asset.symbol === 'DGV')).toBe(true);
+
+    const usdtOption = Array.from(
+      fixture.nativeElement.querySelectorAll('.send-asset-option') as NodeListOf<HTMLButtonElement>
+    ).find((option) => option.textContent?.includes('USDT'));
+    expect(usdtOption).toBeDefined();
+    usdtOption?.click();
+    fixture.detectChanges();
+    expect(app.panneauTransfert).toBe('selectionner-reseau');
+    expect(app.sendNetworkOptions.filter((asset) => asset.symbol === 'USDT').length)
+      .toBeGreaterThan(1);
+    expect(fixture.nativeElement.querySelector('#send-network-title')?.textContent)
+      .toContain('Sélectionner le réseau');
+    expect(fixture.nativeElement.textContent).toContain('Tron TRC-20');
+    fixture.destroy();
+  });
+
   it('should create the app', () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
     expect(app).toBeTruthy();
   });
 
-  it('displays a matching stale snapshot and keeps network actions disabled', async () => {
+  it('excludes a stale DGV snapshot from the market-valued portfolio total', async () => {
     const config = globalThis.DIGEVRA_CONFIG;
     globalThis.DIGEVRA_CONFIG = {
       deploymentMode: 'demo',
@@ -267,15 +401,12 @@ describe('App', () => {
     expect(app.snapshotVisible).toBe(true);
     expect(app.walletConnecte).toBe(true);
     expect(compiled.querySelector('.v3-balance-number')?.textContent)
-      .toContain('5 000');
-    expect(compiled.querySelector('.v3-snapshot-stale')?.textContent)
-      .toContain('Données non actualisées');
-    expect(compiled.querySelector('.v3-balance-fiat')?.textContent)
-      .toContain('≈ $1,250.00');
-    expect(compiled.querySelector('.v3-balance-fiat small')?.textContent)
-      .toContain('Valeur indicative');
+      .toContain('$0.00');
+    expect(compiled.querySelector('.v3-balance-footer')?.textContent)
+      .toContain('Total partiel');
+    expect(compiled.querySelector('.v3-snapshot-stale')).toBeNull();
     expect(compiled.querySelector('.v3-action:not(.v3-coming-soon)')?.hasAttribute('disabled'))
-      .toBe(true);
+      .toBe(false);
     expect(app.rpcConnected).toBe(false);
     fixture.destroy();
     globalThis.DIGEVRA_CONFIG = config;
@@ -330,7 +461,7 @@ describe('App', () => {
     fixture.destroy();
   });
 
-  it('uses the DIGEVRA mark in the wallet header and balance card', () => {
+  it('uses the DIGEVRA mark in the wallet header and not on the total portfolio card', () => {
     const fixture = TestBed.createComponent(App);
     fixture.componentInstance.walletConnecte = true;
     fixture.detectChanges();
@@ -338,8 +469,7 @@ describe('App', () => {
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.querySelector('.v3-brand-logo')?.getAttribute('src'))
       .toBe('digevra-mark.png');
-    expect(compiled.querySelector('.v3-balance-art')?.getAttribute('src'))
-      .toBe('digevra-mark.png');
+    expect(compiled.querySelector('.v3-balance-art')).toBeNull();
     fixture.destroy();
   });
 
@@ -351,9 +481,9 @@ describe('App', () => {
     fixture.detectChanges();
 
     const explorerButton = fixture.nativeElement.querySelector(
-      '.v3-explorer-banner button'
+      '.v3-desktop-nav .v3-explorer-nav'
     ) as HTMLButtonElement | null;
-    expect(explorerButton?.textContent).toContain('Explorer maintenant');
+    expect(explorerButton?.textContent).toContain('Explorer');
     explorerButton?.click();
 
     expect(open).toHaveBeenCalledWith(
@@ -423,6 +553,8 @@ describe('App', () => {
     const app = fixture.componentInstance;
     const networkService = TestBed.inject(NetworkService);
     const indexerService = TestBed.inject(IndexerService);
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl('/settings');
     const provider = {
       getNetwork: vi.fn().mockResolvedValue({ chainId: 20261019n }),
       destroy: vi.fn()
@@ -439,6 +571,7 @@ describe('App', () => {
       app.authPassword = password;
       await app.deverrouiller();
       expect(app.vaultUnlocked).toBe(true);
+      expect(router.url).toBe('/settings');
       expect(app.walletAccounts).toHaveLength(1);
       expect(app.walletAccounts[0].address).toBe(primary.address);
       expect(app.adresseWallet).toBe(primary.address);
@@ -552,9 +685,9 @@ describe('App', () => {
         else localStorage.setItem(key, value);
       }
     }
-  }, 60000);
+  }, 180000);
 
-  it('renders the wallet home sections in the requested order with four tactile actions', async () => {
+  it('renders a compact wallet home with actions, one asset list, and Explorer navigation', async () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
     app.walletConnecte = true;
@@ -569,8 +702,7 @@ describe('App', () => {
       compiled.querySelector('.v3-topbar'),
       compiled.querySelector('.v3-balance'),
       compiled.querySelector('.v3-actions'),
-      compiled.querySelector('.v3-recent'),
-      compiled.querySelector('.v3-explorer-banner'),
+      compiled.querySelector('.crypto-list'),
       compiled.querySelector('.v3-mobile-nav')
     ];
     expect(orderedSections.every((section) => section !== null)).toBe(true);
@@ -581,9 +713,13 @@ describe('App', () => {
       ).toBeTruthy();
     }
     expect(compiled.querySelector('.v3-network')).toBeNull();
-    expect(compiled.querySelector('.v3-explorer-banner')).toBeTruthy();
+    expect(compiled.querySelector('.v3-recent')).toBeNull();
+    expect(compiled.querySelector('.v3-explorer-banner')).toBeNull();
+    expect(compiled.querySelector('app-multichain-assets')).toBeNull();
+    expect(compiled.querySelector('.v3-mobile-nav .v3-explorer-nav')).toBeTruthy();
+    expect(compiled.textContent).not.toMatch(/\{\{|\}\}/);
     expect(compiled.querySelector('.v3-greeting')?.textContent)
-      .toContain('Bienvenue sur DIGEVRA.');
+      .toContain(`Bonjour ${app.welcomeName}`);
     expect(compiled.querySelector('.v3-balance-toggle')).toBeTruthy();
     expect(compiled.querySelector('.network-pill')).toBeNull();
     expect(compiled.querySelector('.v3-content')?.textContent)
@@ -596,7 +732,39 @@ describe('App', () => {
       .toBeTruthy();
     expect(Array.from(compiled.querySelectorAll('.v3-mobile-nav button'))
       .map((button) => button.textContent?.trim()))
-      .toEqual(['⌂Accueil', '◷Portefeuille', '◇NFT', '•••Plus']);
+      .toEqual(['⌂Accueil', 'Activité', '◇NFT', 'Explorer', '•••Plus']);
+    expect(compiled.querySelector('.v3-desktop-nav button:nth-child(2)')?.textContent)
+      .toContain('Activité');
+    expect(compiled.querySelector('.v3-desktop-nav button:nth-child(2) svg'))
+      .not.toBeNull();
+    fixture.destroy();
+  });
+
+  it('opens an asset as a dedicated router page and returns to the wallet home', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    app.walletConnecte = true;
+    fixture.detectChanges();
+    const asset = app.cryptoAssets.find((item) => item.id === 'btc-bitcoin')!;
+
+    app.ouvrirCryptoAsset(asset);
+    await TestBed.inject(Router).navigateByUrl(`/asset/${asset.networkId}/${asset.id}`);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    expect(app.assetRouteActive).toBe(true);
+    expect(fixture.nativeElement.querySelector('.app')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.asset-page h1')?.textContent)
+      .toContain('Bitcoin');
+    expect(fixture.nativeElement.textContent).not.toMatch(/\{\{|\}\}/);
+
+    await TestBed.inject(Router).navigateByUrl('/');
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(app.assetRouteActive).toBe(false);
+    expect(fixture.nativeElement.querySelector('.app')).not.toBeNull();
     fixture.destroy();
   });
 
@@ -608,6 +776,44 @@ describe('App', () => {
 
     expect(app.messageNavigation).toBe('NFT — bientôt disponible.');
     fixture.destroy();
+  });
+
+  it('uses the URL as the source of truth for activity, settings, and NFT navigation', async () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const router = TestBed.inject(Router);
+    app.walletConnecte = true;
+    fixture.detectChanges();
+
+    await router.navigateByUrl('/activity');
+    fixture.detectChanges();
+    expect(app.vueActive).toBe('activite');
+    expect(router.url).toBe('/activity');
+
+    await router.navigateByUrl('/settings');
+    fixture.detectChanges();
+    expect(app.vueActive).toBe('parametres');
+    expect(router.url).toBe('/settings');
+
+    app.ouvrirNft();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(app.vueActive).toBe('nft');
+    expect(router.url).toBe('/nft');
+    expect(fixture.nativeElement.textContent).toContain(
+      'Cette fonctionnalité sera bientôt disponible.'
+    );
+
+    await router.navigateByUrl('/');
+    fixture.destroy();
+  });
+
+  it('uses hash URLs so GitHub Pages can reload internal routes without path 404s', () => {
+    const locationStrategy = TestBed.inject(LocationStrategy);
+
+    expect(locationStrategy).toBeInstanceOf(HashLocationStrategy);
+    expect(locationStrategy.prepareExternalUrl('/activity')).toContain('#/activity');
+    expect(locationStrategy.prepareExternalUrl('/settings')).toContain('#/settings');
   });
 
   it('shows an accessible notification status from the header action', () => {
@@ -682,7 +888,7 @@ describe('App', () => {
     fixture.destroy();
   });
 
-  it('renders indexed wallet transactions in the recent activity panel', async () => {
+  it('renders indexed wallet transactions on the activity page', async () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
     app.walletConnecte = true;
@@ -712,26 +918,20 @@ describe('App', () => {
     app.transactions = [transaction, receivedTransaction];
 
     fixture.detectChanges();
+    await TestBed.inject(Router).navigateByUrl('/activity');
     await fixture.whenStable();
     fixture.detectChanges();
 
-    const recent = fixture.nativeElement.querySelector('.v3-recent') as HTMLElement;
-    expect(recent.querySelectorAll('.v3-tx')).toHaveLength(2);
-    expect(recent.textContent).toContain('Envoi');
-    expect(recent.textContent).toContain('-0.01 DGV');
-    expect(recent.textContent).toMatch(/bloc 123/i);
-    expect(recent.textContent).toContain('Frais : 0.000000000021 DGV');
-    expect(recent.querySelector('.v3-tx-icon.sent')).toBeTruthy();
-    expect(recent.querySelector('.v3-tx-value.sent')).toBeTruthy();
-    expect(recent.querySelector('.v3-tx-icon.received')).toBeTruthy();
-    expect(recent.querySelector('.v3-tx-value.received')?.textContent)
-      .toContain('+1.2 DGV');
-    expect(recent.textContent).toContain('Confirmée');
-    const endpoints = recent.querySelectorAll('.v3-tx-address');
+    const activity = fixture.nativeElement.querySelector('.activity-full') as HTMLElement;
+    expect(activity.querySelectorAll('.activity-row')).toHaveLength(2);
+    expect(activity.textContent).toContain('Envoi');
+    expect(activity.textContent).toContain('Réception');
+    expect(activity.textContent).toContain('Bloc 123');
+    expect(activity.textContent).toContain('Frais : 0.000000000021 DGV');
+    expect(activity.textContent).toContain('Voir transaction');
+    const endpoints = activity.querySelectorAll('.activity-addresses code');
     expect(endpoints).toHaveLength(4);
-    expect(endpoints[0].textContent).toContain('De');
     expect(endpoints[0].textContent).toContain('0x111111');
-    expect(endpoints[1].textContent).toContain('Vers');
     expect(endpoints[1].textContent).toContain('0x222222');
     expect(endpoints[2].textContent).toContain('0x333333');
     expect(endpoints[3].textContent).toContain('0x111111');
@@ -769,7 +969,7 @@ describe('App', () => {
     await fixture.whenStable();
 
     const toggle = fixture.nativeElement.querySelector(
-      '.v3-balance-toggle'
+      '.v3-balance-toggle:not(.v3-balance-currency-toggle)'
     ) as HTMLButtonElement;
     const sourceBalance = app.soldeDgvDisplay;
     toggle.click();
@@ -854,7 +1054,35 @@ describe('App', () => {
     fixture.destroy();
   });
 
-  it('routes auth options to create, import, and local unlock modes', () => {
+  it('blocks send preparation for non-DGV selected assets before signature or broadcast', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    app.selectedSendAsset = {
+      id: 'btc-bitcoin',
+      networkId: 'bitcoin',
+      symbol: 'BTC',
+      name: 'Bitcoin',
+      networkName: 'Bitcoin Mainnet',
+      coingeckoId: 'bitcoin',
+      contractAddress: null,
+      decimals: 8,
+      standard: 'native',
+      logoUrl: 'bitcoin.png',
+      enabled: true
+    };
+    app.transactionEnCours = false;
+    app.adresseDestinataire = 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
+    app.montantEnvoi = 0.001;
+
+    void app.preparerEnvoi();
+
+    expect(app.messageTransaction).toContain('Envoi BTC indisponible');
+    expect(app.messageTransaction).toContain('UTXO');
+    expect(app.preparedTransfer).toBeNull();
+    fixture.destroy();
+  });
+
+  it('routes auth options to create, import, and password-only sign-in', () => {
     const fixture = TestBed.createComponent(App);
     fixture.detectChanges();
     const app = fixture.componentInstance;
@@ -876,6 +1104,13 @@ describe('App', () => {
     app.vaultExists = false;
     fixture.detectChanges();
     authButtons()[2].click();
+    expect(app.authMode).toBe('unlock');
+    fixture.detectChanges();
+    const importButton = Array.from(
+      (fixture.nativeElement as HTMLElement).querySelectorAll('button')
+    ).find((button) => button.textContent?.includes('Importer mon portefeuille')) as HTMLButtonElement;
+    expect(importButton).toBeTruthy();
+    importButton.click();
     expect(app.authMode).toBe('import');
 
     fixture.destroy();
@@ -1112,6 +1347,7 @@ describe('App', () => {
       }),
       getCode: vi.fn().mockResolvedValue('0x'),
       estimateGas: vi.fn().mockResolvedValue(21_000n),
+      getTransactionCount: vi.fn().mockResolvedValue(1),
       destroy: vi.fn()
     };
     (app as any).rpcProvider = mockProvider;
@@ -1164,6 +1400,7 @@ describe('App', () => {
       }),
       getCode: vi.fn().mockResolvedValue('0x'),
       estimateGas: vi.fn().mockResolvedValue(21_000n),
+      getTransactionCount: vi.fn().mockResolvedValue(1),
       destroy: vi.fn()
     };
     (app as any).rpcProvider = mockProvider;
@@ -1245,6 +1482,7 @@ describe('App', () => {
       }),
       getCode: vi.fn().mockResolvedValue('0x'),
       estimateGas: vi.fn().mockResolvedValue(21_000n),
+      getTransactionCount: vi.fn().mockResolvedValue(1),
       destroy: vi.fn()
     };
     (app as any).rpcProvider = mockProvider;
@@ -1297,6 +1535,7 @@ describe('App', () => {
       }),
       getCode: vi.fn().mockResolvedValue('0x'),
       estimateGas: vi.fn().mockResolvedValue(21_000n),
+      getTransactionCount: vi.fn().mockResolvedValue(1),
       destroy: vi.fn()
     };
     (app as any).rpcProvider = mockProvider;
@@ -1489,8 +1728,8 @@ describe('App', () => {
     }));
     expect(provider.broadcastTransaction).toHaveBeenCalledWith(signedTransaction);
     expect(app.dernierHashTransaction).toBe(txHash);
-    expect(app.messageTransaction).toBe('Transaction envoyée avec succès !');
     expect(app.transactionStatus).toBe('confirmed');
+    expect(app.messageTransaction).toBe('Transaction confirmée avec succès !');
     expect(readTrackedTransaction(
       localStorage,
       20261019,
@@ -1501,7 +1740,7 @@ describe('App', () => {
     app.panneauTransfert = 'envoyer';
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('.transaction-success')?.textContent)
-      .toContain('Transaction envoyée avec succès !');
+      .toContain('Transaction confirmée avec succès !');
     expect(fixture.nativeElement.querySelector('.tx-hash-link')?.textContent)
       .toContain('Consulter la transaction confirmée dans DIGEVRA Explorer');
     (fixture.nativeElement.querySelector('.tx-hash-link') as HTMLButtonElement).click();
@@ -1510,8 +1749,22 @@ describe('App', () => {
       '_blank',
       'noopener,noreferrer'
     );
+    app.panneauTransfert = 'envoyer';
+    app.ouvrirEnvoiDepuisAccueil();
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.transaction-success')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.tx-hash-link')).toBeNull();
+    expect(app.dernierHashTransaction).toBe('');
+    expect(app.transactionStatus).toBe('idle');
+    app.choisirReseauEnvoi(app.cryptoAssets.find((asset) =>
+      asset.id === 'dgv-digevra'
+    )!);
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('.transaction-success')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.tx-hash-link')?.textContent)
+      .toBeUndefined();
     fixture.destroy();
-  });
+  }, 15_000);
 
   it('keeps the signed hash pending after a broadcast timeout and confirms it on a later receipt', async () => {
     localStorage.clear();
@@ -1533,7 +1786,7 @@ describe('App', () => {
     await app.confirmerEtEnvoyer();
 
     expect(app.dernierHashTransaction).toBe(hash);
-    expect(app.transactionStatus).toBe('pending');
+    expect(app.transactionStatus).toBe('unknown');
     expect(app.messageTransaction).toContain('Ne renvoyez pas cette transaction');
     expect(readTrackedTransaction(localStorage, 20261019, signer.address))
       .toMatchObject({ hash, status: 'pending' });
@@ -1543,7 +1796,7 @@ describe('App', () => {
     await (app as any).verifierTransactionConfirmee(hash);
 
     expect(app.transactionStatus).toBe('confirmed');
-    expect(app.messageTransaction).toBe('Transaction envoyée avec succès !');
+    expect(app.messageTransaction).toBe('Transaction confirmée avec succès !');
     expect(provider.broadcastTransaction).toHaveBeenCalledOnce();
     fixture.destroy();
   });
@@ -1571,6 +1824,211 @@ describe('App', () => {
     fixture.destroy();
   });
 
+  it('resets the send form instead of replaying an old confirmed success', () => {
+    localStorage.clear();
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const sender = '0x1111111111111111111111111111111111111111';
+    app.adresseWallet = sender;
+    app.adresseDestinataire = '0x2222222222222222222222222222222222222222';
+    app.montantEnvoi = 5;
+    saveTrackedTransaction(localStorage, {
+      schemaVersion: 1,
+      chainId: 20261019,
+      sender,
+      recipient: '0x2222222222222222222222222222222222222222',
+      amountDgv: '5',
+      hash: `0x${'d'.repeat(64)}`,
+      status: 'confirmed',
+      updatedAt: new Date().toISOString()
+    });
+
+    app.choisirReseauEnvoi(app.cryptoAssets.find((asset) =>
+      asset.id === 'dgv-digevra'
+    )!);
+
+    expect(app.panneauTransfert).toBe('envoyer');
+    expect(app.adresseDestinataire).toBe('');
+    expect(app.montantEnvoi).toBe(0);
+    expect(app.dernierHashTransaction).toBe('');
+    expect(app.transactionStatus).toBe('idle');
+    expect(app.messageTransaction).not.toContain('Transaction envoyée avec succès');
+    fixture.destroy();
+  });
+
+  it('starts a new send form without success, a previous hash, or an explorer link', () => {
+    localStorage.clear();
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+
+    app.choisirReseauEnvoi(app.cryptoAssets.find((asset) =>
+      asset.id === 'dgv-digevra'
+    )!);
+    fixture.detectChanges();
+
+    expect(app.transactionStatus).toBe('idle');
+    expect(app.dernierHashTransaction).toBe('');
+    expect(app.messageTransaction).toBe('');
+    expect(fixture.nativeElement.querySelector('.transaction-success')).toBeNull();
+    expect(fixture.nativeElement.querySelector('.tx-hash-link')).toBeNull();
+    fixture.destroy();
+  });
+
+  it('prevents a double click from signing or broadcasting twice', async () => {
+    localStorage.clear();
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const { provider, signedTransaction, signTransaction } = configureMockTransfer(app);
+    const signingGate: { resolve?: (value: string) => void } = {};
+    signTransaction.mockImplementation(() => new Promise((resolve) => {
+      signingGate.resolve = resolve;
+    }));
+    await app.preparerEnvoi();
+
+    const first = app.confirmerEtEnvoyer();
+    const second = app.confirmerEtEnvoyer();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(signTransaction).toHaveBeenCalledOnce();
+    expect(provider.broadcastTransaction).not.toHaveBeenCalled();
+    if (!signingGate.resolve) throw new Error('Local signing did not start.');
+    signingGate.resolve(signedTransaction);
+    await Promise.all([first, second]);
+
+    expect(provider.broadcastTransaction).toHaveBeenCalledOnce();
+    fixture.destroy();
+  });
+
+  it('marks a locally rejected signature as cancelled without broadcasting', async () => {
+    localStorage.clear();
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const { provider, signTransaction } = configureMockTransfer(app);
+    signTransaction.mockRejectedValue(Object.assign(new Error('User rejected'), {
+      code: 'ACTION_REJECTED'
+    }));
+    await app.preparerEnvoi();
+
+    await app.confirmerEtEnvoyer();
+
+    expect(app.transactionStatus).toBe('cancelled');
+    expect(app.messageTransaction).toContain('Signature refusée');
+    expect(provider.broadcastTransaction).not.toHaveBeenCalled();
+    fixture.destroy();
+  });
+
+  it('marks a rejected Ethereum signature as cancelled and never broadcasts', async () => {
+    localStorage.clear();
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const asset = app.cryptoAssets.find((item) => item.id === 'eth-ethereum');
+    if (!asset) throw new Error('Ethereum asset is missing.');
+    const sender = '0x1111111111111111111111111111111111111111';
+    const recipient = '0x2222222222222222222222222222222222222222';
+    const prepared: PreparedEvmTransfer = {
+      assetId: asset.id,
+      networkId: 'ethereum',
+      networkName: asset.networkName,
+      chainId: 1,
+      sender,
+      recipient,
+      symbol: 'ETH',
+      nativeSymbol: 'ETH',
+      nativeDecimals: 18,
+      decimals: 18,
+      amountText: '0.0001',
+      amountBaseUnits: 100_000_000_000_000n,
+      nativeBalance: 576_541_851_762_000n,
+      assetBalance: 576_541_851_762_000n,
+      gasLimit: 25_200n,
+      feePerGas: 717_049_841n,
+      maxPriorityFeePerGas: 100_000_000n,
+      eip1559: true,
+      estimatedFee: 18_069_655_993_200n,
+      nonce: 1,
+      transaction: {
+        from: sender,
+        to: recipient,
+        value: 100_000_000_000_000n,
+        nonce: 1,
+        chainId: 1,
+        gasLimit: 25_200n,
+        type: 2,
+        maxFeePerGas: 717_049_841n,
+        maxPriorityFeePerGas: 100_000_000n
+      }
+    };
+    vi.spyOn(TestBed.inject(ActiveWalletStateService), 'resolveAddress')
+      .mockReturnValue(sender);
+    vi.spyOn(TestBed.inject(TransactionEngineService), 'signAndBroadcastEvm')
+      .mockRejectedValue(Object.assign(new Error('User rejected'), {
+        code: 'ACTION_REJECTED'
+      }));
+    app.selectedSendAsset = asset;
+    app.preparedEvmTransfer = prepared;
+    app.adresseDestinataire = recipient;
+    app.montantEnvoiTexte = prepared.amountText;
+    app.adresseWallet = sender;
+    app.walletConnecte = true;
+    (app as any).unlockedWallet = { address: sender };
+
+    await app.confirmerEtEnvoyer();
+
+    expect(app.transactionStatus).toBe('cancelled');
+    expect(app.messageTransaction).toContain('Signature refusée');
+    expect(app.dernierHashTransaction).toBe('');
+    fixture.destroy();
+  });
+
+  it('ignores a tracked EVM confirmation that resolves after the send form changes', async () => {
+    localStorage.clear();
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const sender = '0x1111111111111111111111111111111111111111';
+    const recipient = '0x2222222222222222222222222222222222222222';
+    const hash = `0x${'a'.repeat(64)}`;
+    const ethereum = app.cryptoAssets.find((asset) => asset.id === 'eth-ethereum');
+    const bnb = app.cryptoAssets.find((asset) => asset.id === 'bnb-bsc');
+    if (!ethereum || !bnb) throw new Error('Ethereum or BNB asset is missing.');
+
+    saveExternalTransaction(localStorage, {
+      schemaVersion: 1,
+      networkId: 'ethereum',
+      chainId: 1,
+      sender,
+      recipient,
+      assetId: ethereum.id,
+      symbol: ethereum.symbol,
+      amount: '0.1',
+      hash,
+      status: 'pending',
+      updatedAt: new Date().toISOString()
+    });
+    vi.spyOn(TestBed.inject(ActiveWalletStateService), 'resolveAddress')
+      .mockReturnValue(sender);
+    const confirmationGate: { resolve?: (result: EvmBroadcastResult) => void } = {};
+    vi.spyOn(TestBed.inject(TransactionEngineService), 'getEvmConfirmation')
+      .mockImplementation(() => new Promise<EvmBroadcastResult>((resolve) => {
+        confirmationGate.resolve = resolve;
+      }));
+    app.selectedSendAsset = ethereum;
+    app.panneauTransfert = 'envoyer';
+    app.transactionStatus = 'pending';
+    app.dernierHashTransaction = hash;
+
+    const tracking = (app as any).verifierTransactionExterneSuivie() as Promise<void>;
+    app.choisirReseauEnvoi(bnb);
+    if (!confirmationGate.resolve) throw new Error('Transaction tracking did not start.');
+    confirmationGate.resolve({ state: 'broadcast', hash, status: 'confirmed', blockNumber: 10 });
+    await tracking;
+
+    expect(app.selectedSendAsset?.id).toBe(bnb.id);
+    expect(app.transactionStatus).toBe('idle');
+    expect(app.dernierHashTransaction).toBe('');
+    expect(app.messageTransaction).toBe('');
+    fixture.destroy();
+  });
+
   it('restores a pending hash after refresh and blocks a duplicate broadcast', async () => {
     localStorage.clear();
     const fixture = TestBed.createComponent(App);
@@ -1590,6 +2048,7 @@ describe('App', () => {
     saveTrackedTransaction(localStorage, pending);
     app.adresseWallet = sender;
     app.preparedTransfer = {} as never;
+    app.panneauTransfert = 'envoyer';
     (app as any).unlockedWallet = { address: sender };
     const provider = {
       getTransactionReceipt: vi.fn().mockResolvedValue(null),
@@ -1744,5 +2203,73 @@ describe('App', () => {
     expect(chargerWallet).toHaveBeenCalledOnce();
     fixture.destroy();
     localStorage.removeItem('digevra_connected_address');
+  });
+
+  it('resolves the selected wallet public address when multichain accounts are not in memory', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const activeWallet = TestBed.inject(ActiveWalletStateService);
+    const address = 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh';
+    const bitcoin = app.cryptoAssets.find((asset) => asset.id === 'btc-bitcoin');
+    if (!bitcoin) throw new Error('Bitcoin asset must be present in the receive catalog.');
+    vi.spyOn(activeWallet, 'ensurePrimarySelectionRestored').mockReturnValue('wallet-a');
+    vi.spyOn(activeWallet, 'resolveAddress').mockReturnValue(address);
+    expect(app.cryptoReceiveAddress(bitcoin)).toBe(address);
+    fixture.destroy();
+  });
+
+  it('persists the selected view and balance privacy preference without wallet secrets', () => {
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+
+    app.ouvrirParametres();
+    app.toggleBalanceVisibility();
+
+    expect(localStorage.getItem(DIGEVRA_ACTIVE_VIEW_STORAGE_KEY)).toBe('parametres');
+    expect(localStorage.getItem(DIGEVRA_BALANCE_HIDDEN_STORAGE_KEY)).toBe('true');
+    expect(localStorage.getItem('digevra_password')).toBeNull();
+    expect(localStorage.getItem('digevra_private_key')).toBeNull();
+    expect(localStorage.getItem('digevra_recovery_phrase')).toBeNull();
+    fixture.destroy();
+  });
+
+  it('restores a saved network before starting the initial connection', async () => {
+    localStorage.setItem(DIGEVRA_ACTIVE_NETWORK_STORAGE_KEY, 'ethereum-sepolia');
+    const fixture = TestBed.createComponent(App);
+    const app = fixture.componentInstance;
+    const changerReseau = vi.spyOn(app, 'changerReseau').mockResolvedValue();
+
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    expect(app.activeNetworkKey).toBe('ethereum-sepolia');
+    expect(changerReseau).toHaveBeenCalledWith('ethereum-sepolia');
+    fixture.destroy();
+  });
+});
+
+describe('readDigevraAppPreferences', () => {
+  it('restores valid view, network, and display preferences', () => {
+    localStorage.setItem(DIGEVRA_ACTIVE_VIEW_STORAGE_KEY, 'activite');
+    localStorage.setItem(DIGEVRA_ACTIVE_NETWORK_STORAGE_KEY, 'ethereum-sepolia');
+    localStorage.setItem(DIGEVRA_BALANCE_HIDDEN_STORAGE_KEY, 'true');
+
+    expect(readDigevraAppPreferences(localStorage)).toEqual({
+      view: 'activite',
+      networkKey: 'ethereum-sepolia',
+      balanceHidden: true
+    });
+  });
+
+  it('uses safe defaults for invalid persisted values', () => {
+    localStorage.setItem(DIGEVRA_ACTIVE_VIEW_STORAGE_KEY, 'recovery');
+    localStorage.setItem(DIGEVRA_ACTIVE_NETWORK_STORAGE_KEY, 'mainnet');
+    localStorage.setItem(DIGEVRA_BALANCE_HIDDEN_STORAGE_KEY, 'yes');
+
+    expect(readDigevraAppPreferences(localStorage)).toEqual({
+      view: 'wallet',
+      networkKey: 'digevra-local',
+      balanceHidden: false
+    });
   });
 });

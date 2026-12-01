@@ -4,6 +4,7 @@ import {
   Component,
   EventEmitter,
   Input,
+  isDevMode,
   OnChanges,
   OnInit,
   Output,
@@ -262,11 +263,12 @@ export class MultiChainAssetsComponent implements OnInit, OnChanges {
         });
       } catch (error) {
         if (sequence !== this.refreshSequence) return;
+        if (isDevMode()) console.warn(`[DIGEVRA] Solde ${network.name}`, error);
         this.updateBalance(network.id, {
           amount: null,
           address,
           state: 'error',
-          error: error instanceof Error ? error.message : 'Lecture du solde impossible.'
+          error: 'Lecture du solde temporairement indisponible.'
         });
       }
     });

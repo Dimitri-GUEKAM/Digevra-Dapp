@@ -3,10 +3,15 @@ export type MultiChainNetworkId =
   | 'ethereum'
   | 'solana'
   | 'bnb-smart-chain'
-  | 'digevra';
+  | 'digevra'
+  | 'polygon'
+  | 'arbitrum'
+  | 'base'
+  | 'optimism'
+  | 'tron';
 
-export type MultiChainAddressType = 'bitcoin' | 'solana' | 'evm';
-export type MultiChainAdapterType = 'bitcoin-api' | 'solana-rpc' | 'evm-rpc';
+export type MultiChainAddressType = 'bitcoin' | 'solana' | 'tron' | 'evm';
+export type MultiChainAdapterType = 'bitcoin-api' | 'solana-rpc' | 'tron-api' | 'evm-rpc';
 export type MultiChainConnectionState =
   | 'idle'
   | 'loading'
@@ -20,7 +25,7 @@ export interface TokenConfig {
   symbol: string;
   address: string;
   decimals: number;
-  standard: 'erc20' | 'bep20' | 'spl';
+  standard: 'erc20' | 'bep20' | 'trc20' | 'spl';
   logoText: string;
 }
 
@@ -40,7 +45,9 @@ export interface MultiChainNetworkConfig {
     logoUrl?: string;
   };
   rpcUrl: string;
+  rpcFallbackUrls?: readonly string[];
   apiUrl?: string;
+  historyApiUrl?: string;
   explorerUrl: string;
   genesisHash?: string;
   tokens: readonly TokenConfig[];

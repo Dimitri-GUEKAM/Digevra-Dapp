@@ -17,6 +17,61 @@ function digevraRpcUrl(): string {
 
 export const MULTICHAIN_NETWORKS: readonly MultiChainNetworkConfig[] = [
   {
+    id: 'arbitrum',
+    name: 'Arbitrum',
+    adapter: 'evm-rpc',
+    addressType: 'evm',
+    chainId: 42161,
+    networkName: 'Arbitrum One',
+    nativeAsset: { name: 'Ether', symbol: 'ETH', decimals: 18, logoText: 'Ξ', logoColor: '#28a0f0' },
+    rpcUrl: 'https://arb1.arbitrum.io/rpc',
+    rpcFallbackUrls: ['https://arbitrum-one-rpc.publicnode.com'],
+    explorerUrl: 'https://arbiscan.io/address/',
+    tokens: noTokens
+  },
+  {
+    id: 'base',
+    name: 'Base',
+    adapter: 'evm-rpc',
+    addressType: 'evm',
+    chainId: 8453,
+    networkName: 'Base',
+    nativeAsset: { name: 'Ether', symbol: 'ETH', decimals: 18, logoText: 'Ξ', logoColor: '#1652f0' },
+    rpcUrl: 'https://mainnet.base.org',
+    explorerUrl: 'https://basescan.org/address/',
+    tokens: noTokens
+  },
+  {
+    id: 'optimism',
+    name: 'Optimism',
+    adapter: 'evm-rpc',
+    addressType: 'evm',
+    chainId: 10,
+    networkName: 'Optimism',
+    nativeAsset: { name: 'Ether', symbol: 'ETH', decimals: 18, logoText: 'Ξ', logoColor: '#ff0420' },
+    rpcUrl: 'https://mainnet.optimism.io',
+    explorerUrl: 'https://optimistic.etherscan.io/address/',
+    tokens: noTokens
+  },
+  {
+    id: 'polygon',
+    name: 'Polygon',
+    adapter: 'evm-rpc',
+    addressType: 'evm',
+    chainId: 137,
+    networkName: 'Polygon Mainnet',
+    nativeAsset: {
+      name: 'Polygon',
+      symbol: 'POL',
+      decimals: 18,
+      logoText: 'POL',
+      logoColor: '#8247e5'
+    },
+    rpcUrl: 'https://polygon-bor-rpc.publicnode.com',
+    explorerUrl: 'https://polygonscan.com/address/',
+    tokens: noTokens
+  },
+  {
     id: 'bitcoin',
     name: 'Bitcoin',
     adapter: 'bitcoin-api',
@@ -30,7 +85,7 @@ export const MULTICHAIN_NETWORKS: readonly MultiChainNetworkConfig[] = [
       logoColor: '#f7931a'
     },
     rpcUrl: '',
-    apiUrl: 'https://blockstream.info/api',
+    apiUrl: 'https://mempool.space/api',
     explorerUrl: 'https://mempool.space/address/',
     tokens: noTokens
   },
@@ -65,8 +120,29 @@ export const MULTICHAIN_NETWORKS: readonly MultiChainNetworkConfig[] = [
       logoText: '◎',
       logoColor: '#8b5cf6'
     },
-    rpcUrl: 'https://api.mainnet-beta.solana.com',
+    rpcUrl: 'https://solana.api.pocket.network',
+    rpcFallbackUrls: ['https://solana-rpc.publicnode.com'],
     explorerUrl: 'https://explorer.solana.com/address/',
+    tokens: noTokens
+  },
+  {
+    id: 'tron',
+    name: 'TRON',
+    adapter: 'tron-api',
+    addressType: 'tron',
+    networkName: 'TRON Mainnet',
+    nativeAsset: {
+      name: 'TRON',
+      symbol: 'TRX',
+      decimals: 6,
+      logoText: 'TRX',
+      logoColor: '#eb0029'
+    },
+    rpcUrl: 'https://tron-rpc.publicnode.com',
+    rpcFallbackUrls: ['https://api.trongrid.io'],
+    apiUrl: 'https://tron-rpc.publicnode.com',
+    historyApiUrl: 'https://api.trongrid.io',
+    explorerUrl: 'https://tronscan.org/#/address/',
     tokens: noTokens
   },
   {

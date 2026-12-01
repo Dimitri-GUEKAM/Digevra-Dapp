@@ -1,0 +1,41 @@
+<section class="crypto-list" aria-labelledby="crypto-list-title">
+  <header>
+    <div><p>PORTFOLIO</p><h2 id="crypto-list-title">Cryptos</h2></div>
+    <button type="button" class="crypto-settings" aria-label="Gérer les actifs" (click)="visibilityOpen = !visibilityOpen">≡</button>
+  </header>
+  <div class="crypto-search">
+    <input type="search" [(ngModel)]="search" placeholder="Rechercher un actif ou réseau" aria-label="Rechercher une cryptomonnaie" />
+  </div>
+  <div class="asset-visibility" *ngIf="visibilityOpen">
+    <label *ngFor="let asset of assets">
+      <input type="checkbox" [checked]="visible.has(asset.id)" (change)="toggle(asset)" />
+      <span>{{ asset.symbol }} · {{ asset.networkName }}</span>
+    </label>
+  </div>
+  <div class="crypto-scroll">
+    <button type="button" class="crypto-row" *ngFor="let asset of filtered" (click)="selected.emit(asset)">
+      <span class="crypto-logo">
+        <img [src]="asset.logoUrl" [alt]="asset.name" />
+        <small>{{ asset.symbol }}</small>
+      </span>
+      <span class="crypto-main">
+        <strong>{{ asset.symbol }}</strong>
+        <small>{{ asset.networkName }}</small>
+      </span>
+      <span class="crypto-market">
+        <strong>{{ formattedPrice(asset) }}</strong>
+        <small [class.positive]="changeTone(asset) === 'positive'"
+          [class.negative]="changeTone(asset) === 'negative'"
+          [class.neutral]="changeTone(asset) === 'neutral'">{{ formattedChange(asset) }}</small>
+      </span>
+      <span class="crypto-value">
+        <strong *ngIf="balanceState(asset) === 'confirmed' && usd(asset) !== null">≈ ${{ usd(asset) | number:'1.2-2' }}</strong>
+        <strong *ngIf="balanceState(asset) === 'confirmed' && usd(asset) === null">Valorisation indisponible</strong>
+        <strong *ngIf="balanceState(asset) === 'unavailable'">Solde indisponible</strong>
+        <strong *ngIf="balanceState(asset) === 'loading'">Chargement…</strong>
+        <small *ngIf="balanceState(asset) === 'confirmed'">{{ balance(asset) }} {{ asset.symbol }}</small>
+        <small *ngIf="balanceState(asset) !== 'confirmed'">{{ balance(asset) }}</small>
+      </span>
+    </button>
+  </div>
+</section>

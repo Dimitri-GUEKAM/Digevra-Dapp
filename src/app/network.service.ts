@@ -16,6 +16,7 @@ const ERC20_ABI = [
   'function decimals() view returns (uint8)',
   'function symbol() view returns (string)'
 ];
+const RPC_TIMEOUT_MS = 10_000;
 
 export interface VerifiedNetworkConnection {
   provider: JsonRpcProvider;
@@ -114,7 +115,10 @@ export class NetworkService {
     address: string,
     blockTag?: number | string
   ): Promise<string> {
-    return readNativeBalance(provider, address, blockTag);
+    return this.withTimeout(
+      readNativeBalance(provider, address, blockTag),
+      'lecture du solde DIGEVRA'
+    );
   }
 
   async connect(config: NetworkConfig): Promise<VerifiedNetworkConnection> {
@@ -149,9 +153,15 @@ export class NetworkService {
     const provider = new JsonRpcProvider(rpcUrl.toString());
 
     try {
-      return await verifyProviderConnection(config, provider);
+      return await this.withTimeout(
+        verifyProviderConnection(config, provider),
+        `connexion RPC à ${config.name}`
+      );
     } catch (error) {
       provider.destroy();
+      if (error instanceof Error && error.message.startsWith('Délai dépassé')) {
+        throw error;
+      }
       if (
         error instanceof Error &&
         (error.message.startsWith('Chain ID inattendu') ||
@@ -171,42 +181,56 @@ export class NetworkService {
     tokenAddress: string,
     accountAddress: string
   ): Promise<TokenBalance> {
-    const normalizedTokenAddress = tokenAddress.trim();
-    const normalizedAccountAddress = accountAddress.trim();
+    return this.withTimeout((async () => {
+      const normalizedTokenAddress = tokenAddress.trim();
+      const normalizedAccountAddress = accountAddress.trim();
 
-    if (!isAddress(normalizedTokenAddress)) {
-      throw new Error('Adresse du contrat DGV invalide.');
-    }
+      if (!isAddress(normalizedTokenAddress)) {
+        throw new Error('Adresse du contrat DGV invalide.');
+      }
 
-    if (!isAddress(normalizedAccountAddress)) {
-      throw new Error('Adresse du portefeuille invalide.');
-    }
+      if (!isAddress(normalizedAccountAddress)) {
+        throw new Error('Adresse du portefeuille invalide.');
+      }
 
-    const code = await provider.getCode(normalizedTokenAddress);
-    if (code === '0x') {
-      throw new Error('Le contrat DGV configuré n’est pas déployé sur ce réseau.');
-    }
+      const code = await provider.getCode(normalizedTokenAddress);
+      if (code === '0x') {
+        throw new Error('Le contrat DGV configuré n’est pas déployé sur ce réseau.');
+      }
 
-    const contract = new Contract(normalizedTokenAddress, ERC20_ABI, provider);
-    const [balance, decimalsRaw, symbol] = await Promise.all([
-      contract['balanceOf'](normalizedAccountAddress) as Promise<bigint>,
-      contract['decimals']() as Promise<bigint>,
-      contract['symbol']() as Promise<string>
-    ]);
+      const contract = new Contract(normalizedTokenAddress, ERC20_ABI, provider);
+      const [balance, decimalsRaw, symbol] = await Promise.all([
+        contract['balanceOf'](normalizedAccountAddress) as Promise<bigint>,
+        contract['decimals']() as Promise<bigint>,
+        contract['symbol']() as Promise<string>
+      ]);
 
-    const decimals = Number(decimalsRaw);
-
-    if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) {
-      throw new Error('Le contrat DGV a retourné un nombre de décimales invalide.');
-    }
-
-    return {
-      amount: formatUnits(balance, decimals),
-      symbol
-    };
+      const decimals = Number(decimalsRaw);
+      if (!Number.isInteger(decimals) || decimals < 0 || decimals > 36) {
+        throw new Error('Le contrat DGV a retourné un nombre de décimales invalide.');
+      }
+      return { amount: formatUnits(balance, decimals), symbol };
+    })(), 'lecture du token DIGEVRA');
   }
 
   destroy(provider: JsonRpcProvider): void {
     provider.destroy();
+  }
+
+  private async withTimeout<T>(operation: Promise<T>, context: string): Promise<T> {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        operation,
+        new Promise<never>((_, reject) => {
+          timeout = setTimeout(
+            () => reject(new Error(`Délai dépassé après 10 secondes pour la ${context}.`)),
+            RPC_TIMEOUT_MS
+          );
+        })
+      ]);
+    } finally {
+      if (timeout) clearTimeout(timeout);
+    }
   }
 }

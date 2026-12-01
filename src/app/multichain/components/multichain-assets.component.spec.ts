@@ -7,6 +7,7 @@ import { MultiChainWalletAccount } from '../models/network';
 
 describe('MultiChainAssetsComponent', () => {
   it('distinguishes confirmed zero balances from RPC errors and missing addresses', async () => {
+    const networkWarning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const getNativeBalance = vi.fn(async (id: string) => {
       if (id === 'ethereum') return '0.0';
       if (id === 'bnb-smart-chain') throw new Error('RPC rate limited.');
@@ -46,8 +47,13 @@ describe('MultiChainAssetsComponent', () => {
     expect(component.balanceFor('bnb-smart-chain')).toMatchObject({
       amount: null,
       state: 'error',
-      error: 'RPC rate limited.'
+      error: 'Lecture du solde temporairement indisponible.'
     });
+    expect(networkWarning).toHaveBeenCalledWith(
+      '[DIGEVRA] Solde BNB Smart Chain',
+      expect.any(Error)
+    );
+    networkWarning.mockRestore();
     expect(component.balanceFor('digevra')).toMatchObject({
       amount: '2.5',
       state: 'connected'

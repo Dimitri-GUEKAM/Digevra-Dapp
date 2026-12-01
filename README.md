@@ -11,6 +11,15 @@ Explorer at
 URL fragments, so transaction and block detail links survive direct opening and
 browser refresh on GitHub Pages.
 
+The wallet restores the active dashboard view, selected network, balance-privacy
+toggle, and selected wallet from browser-local preferences. Asset pages remain
+identified by their Angular URL. Angular uses hash-based routes so GitHub Pages
+serves every internal route from the wallet entry point without a deep-link
+path 404. Dashboard routes are `/#/`, `/#/activity`, `/#/settings`, and
+`/#/nft`; the asset catalog uses `/#/asset/<network>/<asset-id>`. Unlocking an
+encrypted local vault does not navigate away from the requested route. No
+password, private key, or recovery phrase is stored in these preferences.
+
 The checked-in `public/digevra-config.js` currently selects `live` mode through
 a temporary Cloudflare Quick Tunnel to the local, restricted Explorer proxy.
 The proxy serves RPC and read-only indexer requests over HTTPS; the RPC accepts
@@ -71,25 +80,31 @@ publishing.
 
 ### Read-only multichain portfolio
 
-The authenticated dashboard includes separate Bitcoin Mainnet, Ethereum
-Mainnet, Solana Mainnet-beta, BNB Smart Chain Mainnet, and DIGEVRA balance
-adapters. Ethereum, BNB, and DIGEVRA use the active EVM wallet address;
-Bitcoin and Solana require their own public watch address, saved separately in
-browser storage. Those addresses are public and are not private keys.
+The authenticated dashboard includes read-only balance adapters for Bitcoin
+Mainnet, Ethereum Mainnet, Solana Mainnet-beta, BNB Smart Chain, Polygon,
+Arbitrum, Base, Optimism, and DIGEVRA. EVM chains share the selected EVM
+address; Bitcoin and Solana use their chain-specific addresses when the selected
+wallet has compatible accounts. Those addresses are public and are not private
+keys.
 
-Balances are fetched on demand from the configured public APIs/RPCs. A network
-error is shown as unavailable/error, never as a zero balance; zero is displayed
-only after a successful response. Public Ethereum, BNB, Solana, and Bitcoin
-endpoints can enforce rate limits or change availability and should be replaced
-with trusted providers for production use. DIGEVRA continues to use its
-existing runtime RPC configuration and Chain ID `20261019`.
+Balances are fetched on demand from the configured public APIs/RPCs. Native
+balances and the configured ERC-20, BEP-20, and SPL assets are shared between
+the portfolio list and each asset page. A network error is shown as unavailable,
+never as a zero balance; zero is displayed only after a successful response.
+Reads have bounded timeouts and limited retries. Public providers can enforce
+rate limits or change availability and should be replaced with trusted
+providers for production use. Solana reads retry a transient HTTP 403 once,
+then use the configured publicnode fallback; the Bitcoin adapter uses
+mempool.space and falls back to Blockstream. Arbitrum retries transient RPC
+failures and then uses its verified publicnode fallback. DIGEVRA continues to
+use its existing runtime RPC configuration and Chain ID `20261019`.
 
-The shared adapters expose read-only ERC-20/BEP-20 and SPL token balance calls,
-but no token contract or mint addresses are configured by default. Consequently
-the asset list does not invent token balances or prices. Bitcoin token
-protocols are not included. The multichain panel does not sign, send, bridge,
-or derive keys for any network; the existing DIGEVRA wallet and encrypted vault
-remain unchanged.
+Token balances are queried only when the catalog contains the token's verified
+contract or mint address. TRON/TRC-20 balance reads and non-DIGEVRA transaction
+signing/broadcasting are not implemented; these assets are explicitly reported
+as unsupported rather than being represented as zero. Bitcoin token protocols
+are not included. The existing DIGEVRA wallet and encrypted vault remain
+unchanged.
 
 To start a new temporary Cloudflare Quick Tunnel after verifying the local
 services, run:

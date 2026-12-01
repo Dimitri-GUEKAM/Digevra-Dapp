@@ -24,12 +24,24 @@
     "@angular/platform-browser": "^22.2.0",
     "@angular/router": "^22.2.0",
     "@noble/curves": "^2.4.0",
+    "@noble/hashes": "^2.4.0",
     "@scure/base": "^2.4.0",
+    "@scure/bip32": "^2.4.0",
+    "@scure/bip39": "^2.4.0",
+    "@solana/web3.js": "^3.2.1",
+    "bip32": "^5.0.1",
+    "bitcoinjs-lib": "^7.0.5",
     "ed25519-hd-key": "^2.0.0",
     "ethers": "^6.17.0",
     "qrcode": "^1.5.4",
     "rxjs": "~7.8.0",
+    "tronweb": "6.5.1",
     "tslib": "^2.3.0"
+  },
+  "overrides": {
+    "tronweb": {
+      "axios": "^1.20.0"
+    }
   },
   "devDependencies": {
     "@angular/build": "^22.2.2",

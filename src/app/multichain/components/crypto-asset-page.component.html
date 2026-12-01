@@ -1,0 +1,74 @@
+<main class="asset-page content" *ngIf="asset as selectedAsset">
+  <button type="button" class="asset-back" (click)="router.navigateByUrl('/')">← Retour</button>
+  <section class="asset-card">
+    <header class="asset-heading">
+      <img [src]="selectedAsset.logoUrl" [alt]="selectedAsset.name" />
+      <div>
+        <h1>{{ selectedAsset.name }} <span>{{ selectedAsset.symbol }}</span></h1>
+        <p>{{ selectedAsset.networkName }}</p>
+      </div>
+      <button type="button" class="asset-refresh" (click)="refreshBalance()" aria-label="Actualiser le solde">↻</button>
+    </header>
+    <div class="asset-balance">
+      <strong>{{ balanceDisplay }} <small *ngIf="balance !== null">{{ selectedAsset.symbol }}</small></strong>
+      <span *ngIf="usdBalance as value">{{ value }}</span>
+      <span *ngIf="!usdBalance">Valorisation indisponible</span>
+      <small *ngIf="balanceMessage" class="asset-balance-message">{{ balanceMessage }}</small>
+    </div>
+    <div class="asset-market">
+      <strong>{{ priceLabel }}</strong>
+      <small [class.positive]="changeTone === 'positive'"
+        [class.negative]="changeTone === 'negative'"
+        [class.neutral]="changeTone === 'neutral'">{{ changeLabel }}</small>
+      <small *ngIf="marketError">{{ marketError }}</small>
+    </div>
+    <div class="asset-actions" aria-label="Actions pour cet actif">
+      <button type="button" (click)="send()"><span>↑</span><strong>Envoyer</strong><small>{{ canSend ? 'Ouvrir le formulaire' : 'Voir les limitations' }}</small></button>
+      <button type="button" (click)="showReceiveAddress()"><span>↓</span><strong>Recevoir</strong><small>{{ address ? 'Adresse du réseau' : 'Adresse absente' }}</small></button>
+      <button type="button" disabled><span>⇄</span><strong>Swapper</strong><small>Non intégré</small></button>
+      <button type="button" disabled><span>＋</span><strong>Acheter</strong><small>Non intégré</small></button>
+    </div>
+    <div class="asset-receive" *ngIf="receiveAddressVisible">
+      <strong>Adresse de réception · {{ selectedAsset.networkName }}</strong>
+      <p>Envoyez uniquement des actifs sur le réseau {{ selectedAsset.networkName }}. Un transfert effectué sur un autre réseau peut être perdu.</p>
+      <code>{{ address }}</code>
+      <div class="asset-receive-actions">
+        <button type="button" (click)="copyReceiveAddress()">Copier</button>
+      </div>
+      <img *ngIf="receiveQrDataUrl" class="asset-receive-qr" [src]="receiveQrDataUrl" [alt]="'QR code de réception pour ' + selectedAsset.name" />
+      <p *ngIf="!selectedWalletCanSign">Compte en lecture seule : aucune signature n’est possible depuis cette adresse.</p>
+    </div>
+    <p class="asset-message" role="status" *ngIf="message">{{ message }}</p>
+  </section>
+
+  <section class="asset-card asset-history">
+    <h2>Historique des transactions</h2>
+    <p class="asset-muted" *ngIf="transactionsMessage">{{ transactionsMessage }}</p>
+    <article class="asset-transaction" *ngIf="trackedEvmTransaction as tracked">
+      <span [class.negative]="tracked.status === 'failed'">
+        {{ tracked.status === 'pending' ? 'En attente' : (tracked.status === 'confirmed' ? 'Envoyé · confirmé' : 'Envoyé · échec') }}
+      </span>
+      <a
+        *ngIf="trackedEvmExplorerUrl(tracked) as explorerUrl"
+        [href]="explorerUrl"
+        target="_blank"
+        rel="noopener noreferrer">Ouvrir la transaction dans l’explorateur ↗</a>
+      <code>{{ tracked.hash }}</code>
+      <small>
+        {{ tracked.amount }} {{ tracked.symbol }}
+        <ng-container *ngIf="tracked.blockNumber !== undefined"> · Bloc {{ tracked.blockNumber }}</ng-container>
+      </small>
+    </article>
+    <article class="asset-transaction" *ngFor="let transaction of transactions">
+      <span [class.negative]="transaction.from?.toLowerCase() === address?.toLowerCase()">
+        {{ transaction.from?.toLowerCase() === address?.toLowerCase() ? 'Envoyé' : 'Reçu' }}
+      </span>
+      <code>{{ transaction.hash }}</code>
+      <small>Bloc {{ transaction.blockNumber }} · {{ transaction.valueDgv }} {{ selectedAsset.symbol }} · {{ transaction.status === 1 ? 'Confirmée' : 'Échouée' }}</small>
+    </article>
+  </section>
+</main>
+<main class="asset-page content" *ngIf="!asset">
+  <button type="button" class="asset-back" (click)="router.navigateByUrl('/')">← Retour</button>
+  <section class="asset-card"><p>Actif introuvable.</p></section>
+</main>

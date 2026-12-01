@@ -41,6 +41,8 @@ export interface CompleteAddressHistory {
 }
 
 const MAX_SNAPSHOT_TRANSACTIONS = 5000;
+const REQUEST_TIMEOUT_MS = 10_000;
+const MAX_ATTEMPTS = 2;
 
 export function resolveIndexerApiBaseUrl(
   configuredUrl: string | undefined,
@@ -171,21 +173,51 @@ export class IndexerService {
       );
     }
 
-    let response: Response;
-    try {
-      response = await fetch(url, { headers: { accept: 'application/json' } });
-    } catch {
-      throw new Error('Indexeur indisponible. Vérifiez le service d’historique.');
-    }
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+      try {
+        let response: Response;
+        try {
+          response = await fetch(url, {
+            headers: { accept: 'application/json' },
+            signal: controller.signal
+          });
+        } catch (error) {
+          if (attempt + 1 < MAX_ATTEMPTS) continue;
+          if (error instanceof Error && error.name === 'AbortError') {
+            throw new Error('Délai dépassé pour le service d’historique après 10 secondes.');
+          }
+          throw new Error('Indexeur indisponible après plusieurs tentatives. Vérifiez le service d’historique.');
+        }
+        if (
+          !response.ok &&
+          attempt === 0 &&
+          (response.status === 429 || response.status >= 500)
+        ) continue;
 
-    const payload = await response.json().catch(() => null) as
-      { error?: string } | null;
-    if (!response.ok) {
-      throw new Error(payload?.error ?? `Indexeur indisponible (HTTP ${response.status}).`);
+        let payload: { error?: string } | null;
+        try {
+          payload = await response.json() as { error?: string };
+        } catch (error) {
+          if (error instanceof Error && error.name === 'AbortError') {
+            if (attempt + 1 < MAX_ATTEMPTS) continue;
+            throw new Error('Délai dépassé pour le service d’historique après 10 secondes.');
+          }
+          payload = null;
+        }
+        if (!response.ok) {
+          throw new Error(payload?.error ??
+            `Indexeur indisponible (HTTP ${response.status}).`);
+        }
+        if (payload === null) {
+          throw new Error('Réponse invalide du service d’historique.');
+        }
+        return payload as T;
+      } finally {
+        clearTimeout(timeout);
+      }
     }
-    if (payload === null) {
-      throw new Error('Réponse invalide du service d’historique.');
-    }
-    return payload as T;
+    throw new Error('Indexeur indisponible après plusieurs tentatives.');
   }
 }

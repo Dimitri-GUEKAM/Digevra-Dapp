@@ -10,7 +10,7 @@ const PUBLIC_BIP39_VECTOR =
 describe('MultiChainWalletService', () => {
   const service = new MultiChainWalletService();
 
-  it('derives standard EVM, Bitcoin BIP84, and Solana addresses from one BIP39 seed', () => {
+  it('derives standard EVM, Bitcoin BIP84, Solana, and TRON addresses from one BIP39 seed', () => {
     const wallet = HDNodeWallet.fromPhrase(PUBLIC_BIP39_VECTOR);
     const accounts = service.deriveAccounts(
       'test-account',
@@ -23,7 +23,8 @@ describe('MultiChainWalletService', () => {
       'ethereum',
       'solana',
       'bnb-smart-chain',
-      'digevra'
+      'digevra',
+      'tron'
     ]);
     expect(accounts.find((account) => account.networkId === 'bitcoin')).toMatchObject({
       address: 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu',
@@ -42,6 +43,13 @@ describe('MultiChainWalletService', () => {
       derivationPath: "m/44'/501'/0'/0'",
       source: 'mnemonic',
       keyAvailable: true
+    });
+    expect(accounts.find((account) => account.networkId === 'tron')).toMatchObject({
+      address: expect.stringMatching(/^T[1-9A-HJ-NP-Za-km-z]{33}$/),
+      derivationPath: "m/44'/195'/0'/0/0",
+      source: 'mnemonic',
+      keyAvailable: true,
+      canSign: false
     });
   });
 
@@ -81,7 +89,8 @@ describe('MultiChainWalletService', () => {
     expect(accounts.map((account) => account.networkId)).toEqual([
       'ethereum',
       'bnb-smart-chain',
-      'digevra'
+      'digevra',
+      'tron'
     ]);
     expect(accounts.every((account) => account.source === 'private-key')).toBe(true);
     expect(accounts.every((account) => account.keyAvailable)).toBe(true);
@@ -97,7 +106,8 @@ describe('MultiChainWalletService', () => {
     expect(account.map((entry) => entry.networkId)).toEqual([
       'ethereum',
       'bnb-smart-chain',
-      'digevra'
+      'digevra',
+      'tron'
     ]);
     expect(account.every((entry) => !entry.keyAvailable)).toBe(true);
     expect(account.every((entry) => !entry.canSign)).toBe(true);

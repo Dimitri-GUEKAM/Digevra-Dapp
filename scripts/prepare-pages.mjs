@@ -43,6 +43,7 @@ await Promise.all([
   writeFile(resolve(output, 'index.html'), versionedWalletHtml),
   writeFile(resolve(explorerOutput, 'index.html'), versionedExplorerHtml)
 ]);
+await copyFile(resolve(output, 'index.html'), resolve(output, '404.html'));
 
 function readStringProperty(name) {
   const value = config.match(new RegExp(`\\b${name}:\\s*'([^']*)'`));
