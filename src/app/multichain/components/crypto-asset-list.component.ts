@@ -15,9 +15,11 @@ export class CryptoAssetListComponent implements OnInit {
   @Input() markets: Readonly<Record<string, MarketSnapshot>> = {};
   @Input() balances: Readonly<Record<string, string | null>> = {};
   @Input() digevraIndicativeRate: number | null = null;
+  @Input() compact = false;
   @Output() selected = new EventEmitter<CryptoAssetVariant>();
 
   search = '';
+  showAll = false;
   visibilityOpen = false;
   readonly visibleKey = 'digevra_asset_visibility_v1';
   visible = new Set<string>();
@@ -38,6 +40,10 @@ export class CryptoAssetListComponent implements OnInit {
       this.visible.has(asset.id) &&
       (!query || [asset.symbol, asset.name, asset.networkName].some((value) => value.toLowerCase().includes(query)))
     );
+  }
+
+  toggleAllAssets(): void {
+    this.showAll = !this.showAll;
   }
 
   toggle(asset: CryptoAssetVariant): void {

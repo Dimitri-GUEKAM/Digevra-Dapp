@@ -89,4 +89,19 @@ describe('CryptoAssetListComponent', () => {
     expect(component.formattedPrice(dgv)).toBe('≈ $0.25 · indicatif');
     expect(component.usd(dgv)).toBe(1248.75);
   });
+
+  it('keeps the complete asset catalog available when leaving the compact summary', () => {
+    const component = new CryptoAssetListComponent();
+    component.assets = CRYPTO_ASSETS;
+    component.visible = new Set(CRYPTO_ASSETS.map((asset) => asset.id));
+    component.compact = true;
+
+    expect(component.filtered.length).toBeGreaterThan(3);
+    expect(component.showAll).toBe(false);
+    component.toggleAllAssets();
+    expect(component.showAll).toBe(true);
+    expect(component.filtered.length).toBe(CRYPTO_ASSETS.length);
+    component.toggleAllAssets();
+    expect(component.showAll).toBe(false);
+  });
 });

@@ -73,7 +73,7 @@
 </section>
 
 <div *ngIf="walletConnecte || consultationMode">
-<div class="app" *ngIf="!assetRouteActive">
+<div class="app" [class.home-view]="vueActive === 'wallet' && !assetRouteActive" *ngIf="!assetRouteActive">
 
   <!-- Header DIGEVRA -->
   <header class="topbar v3-topbar">
@@ -278,6 +278,7 @@
           [markets]="cryptoMarkets"
           [balances]="cryptoBalances"
           [digevraIndicativeRate]="dgvUsdIndicativeRate"
+          [compact]="true"
           (selected)="ouvrirCryptoAsset($event)">
         </app-crypto-asset-list>
       </div>

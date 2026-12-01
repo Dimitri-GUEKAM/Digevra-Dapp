@@ -1,1 +1,239 @@
 .crypto-detail-view{min-width:0}.crypto-back{min-height:44px;margin:0 0 12px;padding:0;border:0;background:transparent;color:#d4b6ee;font-weight:800}.crypto-detail-card,.crypto-detail-chart{border:1px solid rgba(175,117,224,.22);border-radius:22px;background:linear-gradient(145deg,#171122,#100d18)}.crypto-detail-card{padding:17px}.crypto-detail-header{display:flex;align-items:center;gap:12px}.crypto-detail-header img{width:58px;height:58px;border-radius:50%;object-fit:contain}.crypto-detail-header div{display:grid;gap:4px}.crypto-detail-header strong{font-size:24px}.crypto-detail-header small,.crypto-detail-market small{color:#b6a7c5}.crypto-detail-balance{display:grid;margin:20px 0 12px}.crypto-detail-balance strong{font-size:34px}.crypto-detail-balance strong small{font-size:12px}.crypto-detail-balance span{color:#b6a7c5;font-size:12px}.crypto-detail-market{display:grid;gap:5px;margin-bottom:12px}.crypto-detail-actions{margin:0}.crypto-detail-actions .v3-action{min-height:86px}.crypto-detail-chart{margin-top:12px;padding:14px}.crypto-detail-chart header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}.crypto-detail-chart h2{margin:0}.crypto-detail-chart nav{display:flex;gap:5px}.crypto-detail-chart nav button{min-width:42px;min-height:38px;border:1px solid rgba(190,143,235,.20);border-radius:10px;background:#130e1b;color:#bba8cb;font-size:10px}.crypto-detail-chart nav button.active{border-color:#b98cff;background:#37244b;color:#fff}.crypto-history-message{color:#b6a7c5;font-size:11px;text-align:center}@media(max-width:430px){.crypto-detail-card{padding:14px}.crypto-detail-header img{width:50px;height:50px}.crypto-detail-balance{margin:14px 0 10px}.crypto-detail-balance strong{font-size:28px}.crypto-detail-actions{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.crypto-detail-actions .v3-action{min-height:78px;padding:8px;border-radius:14px}.crypto-detail-actions .v3-action strong{font-size:11px}.crypto-detail-actions .v3-action small{font-size:8px}.crypto-detail-chart nav button{min-width:36px}}
+
+@media (max-width: 750px) {
+  .app.home-view {
+    display: flex;
+    width: 100%;
+    height: 100dvh;
+    min-height: 0;
+    flex-direction: column;
+    overflow: hidden;
+    padding: calc(env(safe-area-inset-top) + 5px) 12px
+      calc(68px + env(safe-area-inset-bottom));
+  }
+
+  .home-view .v3-topbar {
+    flex: 0 0 auto;
+    min-height: 0;
+    flex-wrap: nowrap;
+    gap: 8px;
+    margin: 0 0 7px;
+    padding: 0 0 7px;
+  }
+
+  .home-view .v3-topbar .brand {
+    flex: 0 1 auto;
+    gap: 7px;
+  }
+
+  .home-view .v3-topbar .logo {
+    width: 36px;
+    height: 36px;
+    flex-basis: 36px;
+    border-radius: 12px;
+    font-size: 18px;
+  }
+
+  .home-view .v3-topbar .brand-title {
+    font-size: 17px;
+  }
+
+  .home-view .v3-topbar .brand-subtitle {
+    display: none;
+  }
+
+  .home-view .wallet-manager-trigger {
+    max-width: 58%;
+    min-height: 42px;
+    flex: 0 1 auto;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 12px;
+  }
+
+  .home-view .wallet-manager-trigger > span:first-child {
+    font-size: 16px;
+  }
+
+  .home-view .wallet-manager-trigger small {
+    font-size: 8px;
+    letter-spacing: 0.08em;
+  }
+
+  .home-view .wallet-manager-trigger strong {
+    font-size: 10px;
+  }
+
+  .home-view .v3-content {
+    display: flex;
+    width: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0;
+  }
+
+  .home-view .v3-greeting {
+    display: none;
+  }
+
+  .home-view .v3-recovery-reminder {
+    flex: 0 0 auto;
+    margin: 0 0 5px;
+    padding: 6px 8px;
+    font-size: 10px;
+    line-height: 1.3;
+  }
+
+  .home-view .v3-layout,
+  .home-view .v3-primary-column {
+    display: grid;
+    width: 100%;
+    min-height: 0;
+    flex: 1 1 auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    gap: 7px;
+    overflow: hidden;
+  }
+
+  .home-view .v3-layout {
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .home-view .v3-primary-column {
+    align-self: stretch;
+    align-items: stretch;
+  }
+
+  .home-view .v3-portfolio-balance {
+    padding: 9px 12px;
+    border-radius: 16px;
+  }
+
+  .home-view .v3-token-header {
+    gap: 5px;
+  }
+
+  .home-view .v3-token-header strong {
+    font-size: 14px;
+  }
+
+  .home-view .v3-token-header span {
+    font-size: 9px;
+  }
+
+  .home-view .v3-balance-caption-row {
+    gap: 6px;
+    margin-top: 2px;
+  }
+
+  .home-view .v3-portfolio-balance .v3-balance-caption {
+    margin-top: 3px;
+    font-size: 9px;
+    letter-spacing: 0.11em;
+  }
+
+  .home-view .v3-balance-toggle {
+    width: 32px;
+    height: 30px;
+  }
+
+  .home-view .v3-portfolio-balance .v3-balance-number {
+    min-height: 0;
+    margin-top: 2px;
+    font-size: clamp(24px, 7vw, 30px);
+  }
+
+  .home-view .v3-balance-footer {
+    margin: 2px 0 0;
+    font-size: 9px;
+    line-height: 1.25;
+  }
+
+  .home-view .v3-balance-refresh {
+    min-height: 24px;
+    margin-top: 2px;
+    padding: 2px 0;
+    font-size: 10px;
+  }
+
+  .home-view .v3-actions {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+    margin: 0;
+  }
+
+  .home-view .v3-action {
+    min-height: 54px;
+    padding: 4px 2px;
+    gap: 2px;
+    border-radius: 12px;
+  }
+
+  .home-view .v3-action-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 8px;
+    font-size: 16px;
+  }
+
+  .home-view .v3-action strong {
+    font-size: 10px;
+  }
+
+  .home-view .v3-mobile-nav {
+    min-height: 54px;
+    padding: 5px 5px calc(5px + env(safe-area-inset-bottom));
+  }
+
+  .home-view .v3-mobile-nav button {
+    gap: 2px;
+    padding: 2px 0;
+    font-size: 9px;
+  }
+
+  .home-view .v3-mobile-nav button span,
+  .home-view .v3-mobile-nav button svg {
+    width: 19px;
+    height: 19px;
+    font-size: 19px;
+  }
+}
+
+@media (max-width: 750px) and (max-height: 700px) {
+  .app.home-view {
+    padding-top: calc(env(safe-area-inset-top) + 2px);
+    padding-bottom: calc(60px + env(safe-area-inset-bottom));
+  }
+
+  .home-view .v3-topbar {
+    margin-bottom: 4px;
+    padding-bottom: 4px;
+  }
+
+  .home-view .v3-primary-column {
+    gap: 4px;
+  }
+
+  .home-view .v3-portfolio-balance {
+    padding: 6px 10px;
+  }
+
+  .home-view .v3-action {
+    min-height: 46px;
+  }
+
+  .home-view .crypto-list {
+    padding: 6px;
+  }
+
+  .home-view .crypto-search {
+    margin: 2px 0;
+  }
+
+  .home-view .v3-mobile-nav {
+    min-height: 48px;
+  }
+}

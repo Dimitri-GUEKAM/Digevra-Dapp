@@ -1,7 +1,17 @@
 <section class="crypto-list" aria-labelledby="crypto-list-title">
   <header>
     <div><p>PORTFOLIO</p><h2 id="crypto-list-title">Cryptos</h2></div>
-    <button type="button" class="crypto-settings" aria-label="Gérer les actifs" (click)="visibilityOpen = !visibilityOpen">≡</button>
+    <div class="crypto-list-actions">
+      <button
+        *ngIf="compact"
+        type="button"
+        class="crypto-view-all"
+        [attr.aria-expanded]="showAll"
+        (click)="toggleAllAssets()">
+        {{ showAll ? 'Réduire' : 'Tous les actifs (' + filtered.length + ')' }}
+      </button>
+      <button type="button" class="crypto-settings" aria-label="Gérer les actifs" (click)="visibilityOpen = !visibilityOpen">≡</button>
+    </div>
   </header>
   <div class="crypto-search">
     <input type="search" [(ngModel)]="search" placeholder="Rechercher un actif ou réseau" aria-label="Rechercher une cryptomonnaie" />
@@ -12,7 +22,7 @@
       <span>{{ asset.symbol }} · {{ asset.networkName }}</span>
     </label>
   </div>
-  <div class="crypto-scroll">
+  <div class="crypto-scroll" [class.summary-mode]="compact" [class.show-all]="showAll">
     <button type="button" class="crypto-row" *ngFor="let asset of filtered" (click)="selected.emit(asset)">
       <span class="crypto-logo">
         <img [src]="asset.logoUrl" [alt]="asset.name" />

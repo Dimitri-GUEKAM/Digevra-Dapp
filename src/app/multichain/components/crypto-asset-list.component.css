@@ -1,1 +1,140 @@
-.crypto-list{min-width:0;border:1px solid rgba(175,117,224,.2);border-radius:24px;background:linear-gradient(145deg,#171122,#100d18);padding:18px}.crypto-list header{display:flex;align-items:center;justify-content:space-between}.crypto-list header p{margin:0;color:#b798d2;font-size:9px;letter-spacing:.14em}.crypto-list header h2{margin:4px 0 0}.crypto-settings{width:42px;height:42px;border:1px solid rgba(190,143,235,.25);border-radius:12px;background:#20162b;color:#ead9fc}.crypto-search{margin:12px 0}.crypto-search input{width:100%;min-height:44px;padding:10px 12px;border:1px solid rgba(190,143,235,.22);border-radius:12px;background:#100d18;color:#fff}.asset-visibility{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:10px}.asset-visibility label{display:flex;gap:7px;align-items:center;font-size:10px}.crypto-scroll{display:grid;gap:7px;max-height:330px;overflow-y:auto;padding:2px 5px 2px 2px;scrollbar-color:#704b91 rgba(255,255,255,.035);scrollbar-width:thin;-webkit-overflow-scrolling:touch}.crypto-scroll::-webkit-scrollbar{width:6px}.crypto-scroll::-webkit-scrollbar-track{border-radius:8px;background:rgba(255,255,255,.035)}.crypto-scroll::-webkit-scrollbar-thumb{border-radius:8px;background:#704b91}.crypto-row{display:grid;grid-template-columns:46px minmax(82px,1fr) minmax(94px,auto) minmax(90px,auto);align-items:center;gap:9px;width:100%;min-height:72px;padding:9px;border:1px solid rgba(187,142,237,.12);border-radius:16px;background:rgba(9,7,17,.42);color:#fff;text-align:left}.crypto-row:focus-visible{outline:3px solid #d2a4ff;outline-offset:2px}.crypto-logo{position:relative;width:44px;height:44px}.crypto-logo img{width:44px;height:44px;border-radius:50%;object-fit:contain}.crypto-logo small{position:absolute;right:-3px;bottom:-3px;padding:2px 4px;border:1px solid #21182d;border-radius:6px;background:#7d52c8;color:#fff;font-size:7px}.crypto-main,.crypto-market,.crypto-value{display:grid;min-width:0;gap:4px}.crypto-main strong,.crypto-market strong,.crypto-value strong{font-size:12px}.crypto-main small,.crypto-market small,.crypto-value small{color:#aa9eb7;font-size:9px}.crypto-market{text-align:right}.crypto-value{text-align:right}.crypto-market .positive{color:#69d7a5!important}.crypto-market .negative{color:#ff7777!important}.crypto-market .neutral{color:#aaa0b5!important}@media(max-width:430px){.crypto-list{padding:12px;border-radius:18px}.crypto-scroll{max-height:min(34dvh,230px)}.crypto-row{grid-template-columns:38px minmax(52px,1fr) minmax(78px,auto) minmax(66px,auto);gap:5px;padding:6px}.crypto-logo,.crypto-logo img{width:36px;height:36px}.crypto-main strong,.crypto-market strong,.crypto-value strong{font-size:10px}.crypto-main small,.crypto-market small,.crypto-value small{font-size:8px}.crypto-market strong{max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.crypto-value small{overflow-wrap:anywhere}.asset-visibility{grid-template-columns:1fr}}
+.crypto-list{min-width:0;border:1px solid rgba(175,117,224,.2);border-radius:24px;background:linear-gradient(145deg,#171122,#100d18);padding:18px}.crypto-list header{display:flex;align-items:center;justify-content:space-between}.crypto-list header p{margin:0;color:#b798d2;font-size:9px;letter-spacing:.14em}.crypto-list header h2{margin:4px 0 0}.crypto-list-actions{display:flex;align-items:center;gap:8px}.crypto-view-all{min-height:36px;padding:0 11px;border:1px solid rgba(190,143,235,.25);border-radius:11px;background:#20162b;color:#ead9fc;font-size:11px;font-weight:700}.crypto-settings{width:42px;height:42px;border:1px solid rgba(190,143,235,.25);border-radius:12px;background:#20162b;color:#ead9fc}.crypto-search{margin:12px 0}.crypto-search input{width:100%;min-height:44px;padding:10px 12px;border:1px solid rgba(190,143,235,.22);border-radius:12px;background:#100d18;color:#fff}.asset-visibility{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:10px}.asset-visibility label{display:flex;gap:7px;align-items:center;font-size:10px}.crypto-scroll{display:grid;gap:7px;max-height:330px;overflow-y:auto;padding:2px 5px 2px 2px;scrollbar-color:#704b91 rgba(255,255,255,.035);scrollbar-width:thin;-webkit-overflow-scrolling:touch}.crypto-scroll::-webkit-scrollbar{width:6px}.crypto-scroll::-webkit-scrollbar-track{border-radius:8px;background:rgba(255,255,255,.035)}.crypto-scroll::-webkit-scrollbar-thumb{border-radius:8px;background:#704b91}.crypto-row{display:grid;grid-template-columns:46px minmax(82px,1fr) minmax(94px,auto) minmax(90px,auto);align-items:center;gap:9px;width:100%;min-height:72px;padding:9px;border:1px solid rgba(187,142,237,.12);border-radius:16px;background:rgba(9,7,17,.42);color:#fff;text-align:left}.crypto-row:focus-visible{outline:3px solid #d2a4ff;outline-offset:2px}.crypto-logo{position:relative;width:44px;height:44px}.crypto-logo img{width:44px;height:44px;border-radius:50%;object-fit:contain}.crypto-logo small{position:absolute;right:-3px;bottom:-3px;padding:2px 4px;border:1px solid #21182d;border-radius:6px;background:#7d52c8;color:#fff;font-size:7px}.crypto-main,.crypto-market,.crypto-value{display:grid;min-width:0;gap:4px}.crypto-main strong,.crypto-market strong,.crypto-value strong{font-size:12px}.crypto-main small,.crypto-market small,.crypto-value small{color:#aa9eb7;font-size:9px}.crypto-market{text-align:right}.crypto-value{text-align:right}.crypto-market .positive{color:#69d7a5!important}.crypto-market .negative{color:#ff7777!important}.crypto-market .neutral{color:#aaa0b5!important}@media(max-width:430px){.crypto-list{padding:12px;border-radius:18px}.crypto-scroll{max-height:min(34dvh,230px)}.crypto-row{grid-template-columns:38px minmax(52px,1fr) minmax(78px,auto) minmax(66px,auto);gap:5px;padding:6px}.crypto-logo,.crypto-logo img{width:36px;height:36px}.crypto-main strong,.crypto-market strong,.crypto-value strong{font-size:10px}.crypto-main small,.crypto-market small,.crypto-value small{font-size:8px}.crypto-market strong{max-width:84px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.crypto-value small{overflow-wrap:anywhere}.asset-visibility{grid-template-columns:1fr}}
+
+@media(max-width:750px) {
+  .crypto-list {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+    flex-direction: column;
+    padding: 8px;
+    border-radius: 16px;
+  }
+
+  .crypto-list header {
+    min-height: 32px;
+    flex: 0 0 auto;
+  }
+
+  .crypto-list header p {
+    font-size: 7px;
+  }
+
+  .crypto-list header h2 {
+    margin: 1px 0 0;
+    font-size: 17px;
+    line-height: 1.1;
+  }
+
+  .crypto-list-actions {
+    gap: 5px;
+  }
+
+  .crypto-view-all {
+    min-height: 29px;
+    padding: 0 7px;
+    font-size: 9px;
+  }
+
+  .crypto-settings {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+  }
+
+  .crypto-search {
+    flex: 0 0 auto;
+    margin: 4px 0;
+  }
+
+  .crypto-search input {
+    min-height: 32px;
+    padding: 5px 9px;
+    font-size: 11px;
+  }
+
+  .crypto-scroll,
+  .crypto-scroll.summary-mode.show-all {
+    min-height: 0;
+    max-height: none;
+    flex: 1 1 auto;
+    grid-auto-rows: minmax(0, 1fr);
+    gap: 4px;
+    padding: 1px 3px 1px 1px;
+  }
+
+  .crypto-row {
+    min-height: 40px;
+    grid-template-columns: 30px minmax(45px, 1fr) minmax(58px, auto) minmax(58px, auto);
+    gap: 4px;
+    padding: 3px 5px;
+    border-radius: 11px;
+  }
+
+  .crypto-logo,
+  .crypto-logo img {
+    width: 27px;
+    height: 27px;
+  }
+
+  .crypto-logo small {
+    right: -2px;
+    bottom: -2px;
+    font-size: 6px;
+  }
+
+  .crypto-main,
+  .crypto-market,
+  .crypto-value {
+    gap: 2px;
+  }
+
+  .crypto-main strong,
+  .crypto-market strong,
+  .crypto-value strong {
+    font-size: 9px;
+  }
+
+  .crypto-main small,
+  .crypto-market small,
+  .crypto-value small {
+    font-size: 7px;
+    line-height: 1.1;
+  }
+
+  .crypto-market strong {
+    max-width: 70px;
+  }
+
+  .crypto-value small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .crypto-view-all {
+    display: none;
+  }
+}
+
+@media(max-width:750px) {
+  .crypto-list-actions {
+    gap: 5px;
+  }
+
+  .crypto-view-all {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 34px;
+    padding: 0 8px;
+    font-size: 10px;
+  }
+
+  .crypto-scroll.summary-mode:not(.show-all) .crypto-row:nth-child(n + 4) {
+    display: none;
+  }
+
+  .crypto-scroll.summary-mode.show-all {
+    max-height: min(34dvh, 230px);
+  }
+}
