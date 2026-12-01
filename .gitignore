@@ -69,6 +69,8 @@ digevra_connected_address
 *vault*
 *recovery*
 *mnemonic*
+!src/app/multichain/services/active-wallet-state.service.ts
+!src/app/multichain/services/active-wallet-state.service.spec.ts
 
 # Sensitive backups
 *.backup
