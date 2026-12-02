@@ -93,7 +93,7 @@ describe('CryptoAssetListComponent', () => {
     expect(component.usd(dgv)).toBe(1248.75);
   });
 
-  it('keeps the complete asset catalog available when leaving the compact summary', () => {
+  it('keeps every visible asset available in the compact, scrollable list', () => {
     const component = new CryptoAssetListComponent();
     component.assets = CRYPTO_ASSETS;
     component.visible = new Set(CRYPTO_ASSETS.map((asset) => asset.id));
@@ -101,6 +101,7 @@ describe('CryptoAssetListComponent', () => {
 
     expect(component.filtered.length).toBeGreaterThan(3);
     expect(component.showAll).toBe(false);
+    expect(component.filtered.length).toBe(CRYPTO_ASSETS.length);
     component.toggleAllAssets();
     expect(component.showAll).toBe(true);
     expect(component.filtered.length).toBe(CRYPTO_ASSETS.length);
