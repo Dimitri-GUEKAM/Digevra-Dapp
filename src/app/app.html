@@ -349,6 +349,10 @@
         Données DIGEVRA non actualisées · Dernière synchronisation
         {{ snapshot?.syncedAt | date:'medium' }} · Bloc {{ snapshot?.lastBlockNumber }}
       </p>
+      <p class="v3-snapshot-stale" role="status"
+        *ngIf="snapshotVisible && snapshot?.balanceSource === 'indexed-transfer-reconstruction'">
+        Solde reconstruit depuis les transferts indexés · non revérifié auprès du RPC.
+      </p>
       <p class="v3-snapshot-stale" role="status" *ngIf="transactionsStale && transactionsSyncedAt && rpcConnected">
         Historique du snapshot non actualisé · Dernière synchronisation vérifiée
         {{ transactionsSyncedAt | date:'medium' }} · Bloc {{ transactionsIndexedThrough }}

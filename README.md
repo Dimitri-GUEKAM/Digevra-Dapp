@@ -78,6 +78,28 @@ recovery phrases in the snapshot. Sender and recipient addresses are public
 blockchain data but remain identifying public activity; review them before
 publishing.
 
+When a configured RPC or indexer is unreachable—or no live endpoint is
+configured—the Explorer uses a static, read-only archive if one is published.
+It displays the archive date and last indexed block so this data is not mistaken
+for live chain state. Address balances are loaded only for addresses in the
+public snapshot manifest; other addresses do not receive a published balance.
+The archive covers the latest 200 blocks plus blocks containing indexed
+transactions; it is not a full historical node and cannot replace a live RPC.
+
+If the local indexer is unavailable but its SQLite database is present and
+complete, refresh the public archive with:
+
+```powershell
+npm run snapshot:offline
+```
+
+This command checks the indexed block chain and the existing public snapshot
+before updating the allowlisted address snapshots and Explorer archive. The
+offline DGV balance is reconstructed from indexed transfers, not queried from
+Besu; it may omit fees from transactions the indexer did not record and is
+always labeled as unverified. A genuinely current balance and live Explorer
+still require persistently hosted Besu and indexer services.
+
 ### Read-only multichain portfolio
 
 The authenticated dashboard includes read-only balance adapters for Bitcoin

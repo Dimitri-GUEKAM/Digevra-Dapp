@@ -358,6 +358,7 @@ async function createSnapshot(address) {
     address,
     balanceWei: BigInt(balanceWei).toString(),
     balanceDgv: formatEther(BigInt(balanceWei)),
+    balanceSource: 'rpc',
     historyComplete: true,
     transactions
   };

@@ -29,10 +29,17 @@ const explorerHtml = await readFile(resolve(explorerOutput, 'index.html'), 'utf8
 const config = await readFile(resolve(output, 'digevra-config.js'), 'utf8');
 const explorerScript = await readFile(resolve(explorerOutput, 'explorer.js'));
 const explorerStyles = await readFile(resolve(explorerOutput, 'styles.css'));
+const explorerArchivePath = resolve(output, 'snapshots', 'explorer', 'index.json');
+await access(explorerArchivePath);
+const explorerArchive = await readFile(explorerArchivePath);
 const configVersion = createHash('sha256').update(config).digest('hex').slice(0, 12);
 const explorerAssetVersion = createHash('sha256')
   .update(explorerScript)
   .update(explorerStyles)
+  .digest('hex')
+  .slice(0, 12);
+const explorerArchiveVersion = createHash('sha256')
+  .update(explorerArchive)
   .digest('hex')
   .slice(0, 12);
 
@@ -53,9 +60,19 @@ function versionAssetReference(html, attribute, source, version) {
 }
 
 const versionedWalletHtml = versionConfigScript(walletHtml, 'digevra-config.js');
-const versionedExplorerHtml = versionAssetReference(
+const explorerScriptTag = '<script type="module" src="./explorer.js"></script>';
+if (explorerHtml.split(explorerScriptTag).length - 1 !== 1) {
+  throw new Error('Expected exactly one Explorer module script reference.');
+}
+const explorerVersionedScriptTag = `<script>globalThis.DIGEVRA_ARCHIVE_VERSION = "${explorerArchiveVersion}";</script>\n` +
+  explorerScriptTag;
+const explorerHtmlWithArchiveVersion = explorerHtml.replace(
+  explorerScriptTag,
+  explorerVersionedScriptTag
+);
+const versionedExplorerHtmlWithArchive = versionAssetReference(
   versionAssetReference(
-    versionConfigScript(explorerHtml, '../digevra-config.js'),
+    versionConfigScript(explorerHtmlWithArchiveVersion, '../digevra-config.js'),
     'href',
     './styles.css',
     explorerAssetVersion
@@ -66,7 +83,7 @@ const versionedExplorerHtml = versionAssetReference(
 );
 await Promise.all([
   writeFile(resolve(output, 'index.html'), versionedWalletHtml),
-  writeFile(resolve(explorerOutput, 'index.html'), versionedExplorerHtml)
+  writeFile(resolve(explorerOutput, 'index.html'), versionedExplorerHtmlWithArchive)
 ]);
 await copyFile(resolve(output, 'index.html'), resolve(output, '404.html'));
 
@@ -135,12 +152,15 @@ function assertPublicHttpsEndpoint(value, name) {
 if (!versionedWalletHtml.includes('<base href="/Digevra-Dapp/">')) {
   throw new Error('Wallet build has an unexpected GitHub Pages base href.');
 }
-if (!versionedExplorerHtml.includes(`href="./styles.css?v=${explorerAssetVersion}"`) ||
-    !versionedExplorerHtml.includes(`src="./explorer.js?v=${explorerAssetVersion}"`)) {
+if (!versionedExplorerHtmlWithArchive.includes(`href="./styles.css?v=${explorerAssetVersion}"`) ||
+    !versionedExplorerHtmlWithArchive.includes(`src="./explorer.js?v=${explorerAssetVersion}"`) ||
+    !versionedExplorerHtmlWithArchive.includes(
+      `DIGEVRA_ARCHIVE_VERSION = "${explorerArchiveVersion}"`
+    )) {
   throw new Error('Explorer assets must use versioned relative paths for GitHub Pages.');
 }
 if (!versionedWalletHtml.includes(`digevra-config.js?v=${configVersion}`) ||
-    !versionedExplorerHtml.includes(`../digevra-config.js?v=${configVersion}`)) {
+    !versionedExplorerHtmlWithArchive.includes(`../digevra-config.js?v=${configVersion}`)) {
   throw new Error('Runtime configuration references must be cache-busted by content hash.');
 }
 if (!/\bchainId:\s*20261019\b/.test(config)) {

@@ -11,6 +11,16 @@ const localDevelopment = location.port === '4201';
 const configuredIndexerUrl = runtimeConfig.indexerApiUrl?.trim().replace(/\/+$/, '');
 const indexerBaseUrl = localDevelopment ? '/api' : configuredIndexerUrl || '';
 const rpcEndpoint = localDevelopment ? '/rpc' : runtimeConfig.rpcUrl?.trim() || '';
+const ARCHIVE_URL = new URL('../snapshots/explorer/index.json', document.baseURI);
+if (/^[a-f0-9]{12}$/i.test(globalThis.DIGEVRA_ARCHIVE_VERSION ?? '')) {
+  ARCHIVE_URL.searchParams.set('v', globalThis.DIGEVRA_ARCHIVE_VERSION);
+}
+const PUBLIC_SNAPSHOT_BASE = new URL('../snapshots/digevra/', document.baseURI);
+const DIGEVRA_GENESIS_HASH =
+  '0xb6448c0fac400f410a13813a9757faec163bb41d9a75e454466ba2c3116ed04e';
+let archiveRequest = null;
+let offlineArchive = null;
+let offlineSnapshotUsed = false;
 
 if (walletLink) {
   const configuredWalletUrl = runtimeConfig.walletUrl?.trim();
@@ -30,32 +40,263 @@ if (walletLink) {
 
 const api = async (path) => {
   if (!indexerBaseUrl) {
-    throw new Error(
-      'API d’indexation indisponible : ce déploiement de démonstration n’est connecté à aucun backend HTTPS.'
-    );
+    return archivedApi(path);
   }
-  const response = await fetch(`${indexerBaseUrl}${path}`, { headers: { accept: 'application/json' } });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(payload?.error ?? `API indisponible (HTTP ${response.status}).`);
-  if (!payload || typeof payload !== 'object') throw new Error('Réponse JSON invalide de l’indexeur.');
-  return payload;
+  try {
+    const response = await fetch(`${indexerBaseUrl}${path}`, {
+      headers: { accept: 'application/json' }
+    });
+    const payload = await response.json().catch(() => null);
+    if (response.ok) {
+      if (!payload || typeof payload !== 'object') {
+        throw new Error('Réponse JSON invalide de l’indexeur.');
+      }
+      return payload;
+    }
+    if (response.status < 500) {
+      throw new Error(payload?.error ?? `API indisponible (HTTP ${response.status}).`);
+    }
+    return await archivedApi(path);
+  } catch (error) {
+    if (error instanceof Error &&
+        (error.message.startsWith('Réponse JSON invalide') ||
+         error.message.startsWith('API indisponible (HTTP 4'))) {
+      throw error;
+    }
+    return archivedApi(path);
+  }
 };
 
 const rpc = async (method, params = []) => {
   if (!rpcEndpoint) {
-    throw new Error(
-      'RPC Besu indisponible : aucun endpoint HTTPS n’est configuré pour ce déploiement de démonstration.'
-    );
+    return archivedRpc(method, params);
   }
-  const response = await fetch(rpcEndpoint, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', accept: 'application/json' },
-    body: JSON.stringify({ jsonrpc: '2.0', method, params, id: 1 })
-  });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || payload?.error) throw new Error(payload?.error?.message ?? payload?.error ?? `RPC indisponible (${response.status}).`);
-  return payload.result;
+  try {
+    const response = await fetch(rpcEndpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', method, params, id: 1 })
+    });
+    const payload = await response.json().catch(() => null);
+    if (response.ok && !payload?.error && Object.hasOwn(payload ?? {}, 'result')) {
+      return payload.result;
+    }
+    if (response.status >= 400 && response.status < 500) {
+      throw new Error(payload?.error?.message ?? payload?.error ?? `RPC indisponible (${response.status}).`);
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('RPC indisponible (4')) {
+      throw error;
+    }
+  }
+  return archivedRpc(method, params);
 };
+
+function loadArchive() {
+  if (!archiveRequest) {
+    archiveRequest = fetch(ARCHIVE_URL, {
+      headers: { accept: 'application/json' },
+      cache: 'no-cache'
+    }).then(async (response) => {
+      if (!response.ok) {
+        throw new Error(`Archive Explorer indisponible (HTTP ${response.status}).`);
+      }
+      const archive = await response.json();
+      if (
+        archive?.schemaVersion !== 1 ||
+        archive.chainId !== 20261019 ||
+        archive.genesisHash?.toLowerCase() !== DIGEVRA_GENESIS_HASH ||
+        !Number.isSafeInteger(archive.lastIndexedBlock) ||
+        !Array.isArray(archive.blocks) ||
+        !Array.isArray(archive.transactions) ||
+        typeof archive.dataAsOf !== 'string'
+      ) {
+        throw new Error('Archive Explorer invalide ou incompatible avec DIGEVRA.');
+      }
+      offlineArchive = archive;
+      return archive;
+    }).catch((error) => {
+      archiveRequest = null;
+      throw error;
+    });
+  }
+  return archiveRequest;
+}
+
+function archiveIndexerStatus(archive) {
+  return {
+    state: 'degraded',
+    startBlock: archive.indexedFrom,
+    lastIndexedBlock: archive.lastIndexedBlock,
+    chainHead: archive.lastIndexedBlock,
+    historyComplete: archive.historyComplete
+  };
+}
+
+function paginateArchived(items, limit, offset, archive) {
+  const safeLimit = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 100) : 25;
+  const safeOffset = Number.isSafeInteger(offset) && offset >= 0 ? offset : 0;
+  return {
+    items: items.slice(safeOffset, safeOffset + safeLimit),
+    pagination: {
+      limit: safeLimit,
+      offset: safeOffset,
+      total: items.length,
+      hasMore: safeOffset + safeLimit < items.length
+    },
+    indexer: archiveIndexerStatus(archive)
+  };
+}
+
+async function archivedApi(path) {
+  const archive = await loadArchive();
+  const request = new URL(path, 'https://archive.invalid');
+  const parts = request.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  const query = request.searchParams;
+  let payload;
+
+  if (request.pathname === '/stats') {
+    payload = {
+      chainId: archive.chainId,
+      state: 'degraded',
+      rpcConnected: false,
+      indexedFrom: archive.indexedFrom,
+      indexedBlocks: archive.indexedBlocks,
+      indexedTransactions: archive.indexedTransactions,
+      lastIndexedBlock: archive.lastIndexedBlock,
+      chainHead: archive.lastIndexedBlock,
+      historyComplete: archive.historyComplete
+    };
+  } else if (parts[0] === 'blocks' && parts.length === 1) {
+    payload = paginateArchived(
+      archive.blocks,
+      Number(query.get('limit')),
+      Number(query.get('offset')),
+      archive
+    );
+  } else if (parts[0] === 'blocks' && parts[1] === 'hash') {
+    const block = archive.blocks.find((item) =>
+      item.hash.toLowerCase() === parts[2]?.toLowerCase()
+    );
+    if (!block) throw new Error('Ce bloc n’est pas inclus dans l’archive statique.');
+    payload = {
+      ...block,
+      transactions: archive.transactions.filter((item) => item.blockNumber === block.number)
+    };
+  } else if (parts[0] === 'blocks' && parts.length === 2) {
+    const blockNumber = Number(parts[1]);
+    const block = archive.blocks.find((item) => item.number === blockNumber);
+    if (!block) throw new Error('Ce bloc n’est pas inclus dans l’archive statique.');
+    payload = {
+      ...block,
+      transactions: archive.transactions.filter((item) => item.blockNumber === block.number)
+    };
+  } else if (parts[0] === 'transactions' && parts.length === 1) {
+    const address = query.get('address')?.toLowerCase();
+    const blockNumber = query.has('blockNumber') ? Number(query.get('blockNumber')) : null;
+    const items = archive.transactions.filter((item) =>
+      (!address || item.from.toLowerCase() === address || item.to.toLowerCase() === address) &&
+      (blockNumber === null || item.blockNumber === blockNumber)
+    );
+    payload = paginateArchived(
+      items,
+      Number(query.get('limit')),
+      Number(query.get('offset')),
+      archive
+    );
+  } else if (parts[0] === 'transactions' && parts.length === 2) {
+    payload = archive.transactions.find((item) =>
+      item.hash.toLowerCase() === parts[1].toLowerCase()
+    );
+    if (!payload) throw new Error('Cette transaction n’est pas incluse dans l’archive statique.');
+  } else if (parts[0] === 'address' && parts[1] && parts.length === 2) {
+    const address = parts[1].toLowerCase();
+    payload = {
+      address: parts[1],
+      incomingTransactions: archive.transactions.filter((item) =>
+        item.to.toLowerCase() === address
+      ).length,
+      outgoingTransactions: archive.transactions.filter((item) =>
+        item.from.toLowerCase() === address
+      ).length
+    };
+  } else if (parts[0] === 'address' && parts[1] && parts[2] === 'transactions') {
+    const address = parts[1].toLowerCase();
+    const items = archive.transactions.filter((item) =>
+      item.from.toLowerCase() === address || item.to.toLowerCase() === address
+    );
+    payload = paginateArchived(
+      items,
+      Number(query.get('limit')),
+      Number(query.get('offset')),
+      archive
+    );
+  } else {
+    throw new Error('Cette route n’est pas incluse dans l’archive statique.');
+  }
+
+  offlineSnapshotUsed = true;
+  return payload;
+}
+
+async function publicAddressSnapshot(address) {
+  if (!/^0x[a-fA-F0-9]{40}$/.test(address)) return null;
+  const manifestResponse = await fetch(new URL('manifest.json', PUBLIC_SNAPSHOT_BASE), {
+    headers: { accept: 'application/json' },
+    cache: 'no-cache'
+  });
+  if (!manifestResponse.ok) return null;
+  const manifest = await manifestResponse.json();
+  if (
+    manifest?.schemaVersion !== 1 ||
+    manifest.chainId !== 20261019 ||
+    manifest.genesisHash?.toLowerCase() !== DIGEVRA_GENESIS_HASH ||
+    !Array.isArray(manifest.addresses) ||
+    manifest.addresses.some((item) => typeof item !== 'string' || !/^0x[a-fA-F0-9]{40}$/.test(item))
+  ) {
+    throw new Error('Manifeste des adresses publiques DIGEVRA invalide.');
+  }
+  if (!manifest.addresses.some((item) => item.toLowerCase() === address.toLowerCase())) {
+    return null;
+  }
+  const snapshotResponse = await fetch(
+    new URL(`${address.toLowerCase()}.json`, PUBLIC_SNAPSHOT_BASE),
+    { headers: { accept: 'application/json' }, cache: 'no-cache' }
+  );
+  if (!snapshotResponse.ok) return null;
+  const snapshot = await snapshotResponse.json();
+  if (
+    snapshot?.schemaVersion !== 1 ||
+    snapshot.chainId !== 20261019 ||
+    snapshot.genesisHash?.toLowerCase() !== DIGEVRA_GENESIS_HASH ||
+    snapshot.address?.toLowerCase() !== address.toLowerCase() ||
+    !/^\d+$/.test(snapshot.balanceWei) ||
+    !Number.isSafeInteger(snapshot.lastBlockNumber)
+  ) {
+    throw new Error('Snapshot public d’adresse DIGEVRA invalide.');
+  }
+  return snapshot;
+}
+
+async function archivedRpc(method, params) {
+  const archive = await loadArchive();
+  offlineSnapshotUsed = true;
+  if (method === 'eth_chainId') return `0x${archive.chainId.toString(16)}`;
+  if (method === 'eth_blockNumber') return `0x${archive.lastIndexedBlock.toString(16)}`;
+  if (method === 'eth_getBalance') {
+    const snapshot = await publicAddressSnapshot(params[0]);
+    return snapshot ? `0x${BigInt(snapshot.balanceWei).toString(16)}` : null;
+  }
+  throw new Error(`La méthode RPC ${method} n’est pas disponible dans l’archive statique.`);
+}
+
+function archiveNotice() {
+  if (!offlineSnapshotUsed) return '';
+  const archivedAt = offlineArchive
+    ? new Date(offlineArchive.dataAsOf).toLocaleString('fr-FR')
+    : 'date inconnue';
+  return `<p class="archive-notice" role="status">Mode archive · données figées au ${escapeHtml(archivedAt)} · bloc ${number(offlineArchive?.lastIndexedBlock)}. Le RPC et l’indexeur ne sont pas connectés.</p>`;
+}
 
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -96,7 +337,7 @@ function showError(error) {
 
 function statsCards(data) {
   return `<div class="stats-grid">
-    <article class="stat-card"><span class="stat-label">Dernier bloc RPC</span><strong class="stat-value">${number(data.chainHead)}</strong><small class="stat-hint">Hauteur lue depuis Besu</small></article>
+    <article class="stat-card"><span class="stat-label">${offlineSnapshotUsed ? 'Dernier bloc archivé' : 'Dernier bloc RPC'}</span><strong class="stat-value">${number(data.chainHead)}</strong><small class="stat-hint">${offlineSnapshotUsed ? 'Dernière hauteur connue' : 'Hauteur lue depuis Besu'}</small></article>
     <article class="stat-card"><span class="stat-label">Blocs indexés</span><strong class="stat-value">${number(data.indexedBlocks)}</strong><small class="stat-hint">Depuis le bloc ${number(data.indexedFrom)}</small></article>
     <article class="stat-card"><span class="stat-label">Transactions natives indexées</span><strong class="stat-value">${number(data.indexedTransactions)}</strong><small class="stat-hint">Transferts à valeur positive</small></article>
     <article class="stat-card"><span class="stat-label">Indexeur</span><strong class="stat-value">${data.rpcConnected ? 'Connecté' : 'Déconnecté'}</strong><small class="stat-hint">${escapeHtml(data.state)} · ${data.historyComplete ? 'historique exhaustif' : 'historique partiel'}</small></article>
@@ -125,20 +366,6 @@ function tablePanel(title, route, headers, rows) {
 }
 
 async function renderDashboard() {
-  if (!indexerBaseUrl || !rpcEndpoint) {
-    content.innerHTML = `<section class="panel demo-state" role="status">
-      <h2>Mode démonstration</h2>
-      <p>Aucun RPC Besu ni indexeur HTTPS public n’est configuré.</p>
-      <p>Les blocs, soldes et transactions réels ne sont pas disponibles ici. Aucun historique fictif n’est affiché.</p>
-      <div class="stats-grid">
-        <article class="stat-card"><span class="stat-label">Chain ID attendu</span><strong class="stat-value">20261019</strong><small class="stat-hint">Non vérifié auprès d’un RPC</small></article>
-        <article class="stat-card"><span class="stat-label">RPC Besu</span><strong class="stat-value">Indisponible</strong><small class="stat-hint">Endpoint HTTPS non configuré</small></article>
-        <article class="stat-card"><span class="stat-label">Indexeur</span><strong class="stat-value">Indisponible</strong><small class="stat-hint">API HTTPS non configurée</small></article>
-        <article class="stat-card"><span class="stat-label">Envoi de transactions</span><strong class="stat-value">Désactivé</strong><small class="stat-hint">Aucun réseau configuré</small></article>
-      </div>
-    </section>`;
-    return;
-  }
   showLoading();
   const [stats, blocks, transactions, chainId, head] = await Promise.all([
     api('/stats'), api(`/blocks?limit=5&offset=0`), api(`/transactions?limit=5&offset=0`),
@@ -147,9 +374,10 @@ async function renderDashboard() {
   const actualChain = Number(BigInt(chainId));
   const actualHead = Number(BigInt(head));
   content.innerHTML = `
-    <div class="page-heading"><div><h2 class="page-title">Vue d’ensemble</h2><p class="subtle">Données de l’indexeur local et du RPC Besu.</p></div><div class="network-badge"><span class="live-dot ${actualChain === 20261019 ? '' : 'offline'}"></span><span><strong>${actualChain === 20261019 ? 'RPC vérifié' : 'Chain ID inattendu'}</strong><small>Chain ID réel ${actualChain}</small></span></div></div>
+    <div class="page-heading"><div><h2 class="page-title">Vue d’ensemble</h2><p class="subtle">${offlineSnapshotUsed ? 'Archive statique issue du dernier index local disponible.' : 'Données de l’indexeur local et du RPC Besu.'}</p></div><div class="network-badge"><span class="live-dot ${actualChain === 20261019 && !offlineSnapshotUsed ? '' : 'offline'}"></span><span><strong>${offlineSnapshotUsed ? 'Données archivées' : (actualChain === 20261019 ? 'RPC vérifié' : 'Chain ID inattendu')}</strong><small>Chain ID ${offlineSnapshotUsed ? 'du réseau' : 'réel'} ${actualChain}</small></span></div></div>
+    ${archiveNotice()}
     <section class="dashboard-section" aria-label="État du réseau">
-      <div class="section-heading"><h2>Réseau en direct</h2><p class="subtle">Indicateurs vérifiés auprès du RPC et de l’indexeur.</p></div>
+      <div class="section-heading"><h2>${offlineSnapshotUsed ? 'Dernier état archivé' : 'Réseau en direct'}</h2><p class="subtle">${offlineSnapshotUsed ? 'Indicateurs figés à la date affichée ci-dessus.' : 'Indicateurs vérifiés auprès du RPC et de l’indexeur.'}</p></div>
       ${statsCards({ ...stats, chainHead: actualHead })}
     </section>
     <section class="dashboard-section" aria-label="Activité récente">
@@ -176,7 +404,7 @@ function pagination(page, total, kind, query = '') {
 async function renderBlocks(page = 0) {
   showLoading('Chargement des blocs indexés…');
   const data = await api(`/blocks?limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`);
-  content.innerHTML = `<div class="page-heading"><div><h2 class="page-title">Blocs</h2><p class="subtle">Blocs canoniques enregistrés dans l’indexeur.</p></div></div>
+  content.innerHTML = `${archiveNotice()}<div class="page-heading"><div><h2 class="page-title">Blocs</h2><p class="subtle">${offlineSnapshotUsed ? `Fenêtre archivée : ${number(data.pagination.total)} blocs récents et blocs associés aux transferts indexés.` : 'Blocs canoniques enregistrés dans l’indexeur.'}</p></div></div>
     <section class="panel"><div class="table-wrap"><table><thead><tr><th>Numéro</th><th>Hash</th><th>Hash parent</th><th>Transactions</th><th>Horodatage</th></tr></thead><tbody>${data.items.length ? data.items.map((block) => `<tr><td>${blockLink(block.number)}</td><td>${link(explorerRoutePath('block', block.number), short(block.hash), block.hash)}</td><td class="mono">${escapeHtml(short(block.parentHash))}</td><td>${number(block.transactionCount)}</td><td>${date(block.timestamp)}</td></tr>`).join('') : '<tr><td colspan="5" class="empty">Aucun bloc indexé.</td></tr>'}</tbody></table></div>${pagination(data.pagination.offset, data.pagination.total, 'blocks')}</section>`;
   content.querySelectorAll('[data-page]').forEach((button) => button.addEventListener('click', () => {
     location.hash = explorerRoutePath('blocks', button.dataset.page);
@@ -186,7 +414,7 @@ async function renderBlocks(page = 0) {
 async function renderTransactions(page = 0) {
   showLoading('Chargement des transactions indexées…');
   const data = await api(`/transactions?limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`);
-  content.innerHTML = `<div class="page-heading"><div><h2 class="page-title">Transactions natives</h2><p class="subtle">Transferts natifs issus des blocs et reçus Besu.</p></div></div>
+  content.innerHTML = `${archiveNotice()}<div class="page-heading"><div><h2 class="page-title">Transactions natives</h2><p class="subtle">${offlineSnapshotUsed ? 'Transferts natifs connus dans l’archive indexée.' : 'Transferts natifs issus des blocs et reçus Besu.'}</p></div></div>
     <section class="panel"><div class="table-wrap"><table><thead><tr><th>Hash</th><th>Expéditeur</th><th>Destinataire</th><th>Montant</th><th>Frais</th><th>Bloc</th><th>Horodatage</th><th>Statut</th></tr></thead><tbody>${data.items.length ? data.items.map((tx) => `<tr><td>${txHashLink(tx.hash)}</td><td>${addressLink(tx.from)}</td><td>${addressLink(tx.to)}</td><td class="amount">${escapeHtml(tx.valueDgv)} DGV</td><td>${escapeHtml(tx.feeDgv)} DGV</td><td>${blockLink(tx.blockNumber)}</td><td>${date(tx.timestamp)}</td><td>${status(tx.status)}</td></tr>`).join('') : '<tr><td colspan="8" class="empty">Aucune transaction native indexée.</td></tr>'}</tbody></table></div>${pagination(data.pagination.offset, data.pagination.total, 'transactions')}</section>`;
   content.querySelectorAll('[data-page]').forEach((button) => button.addEventListener('click', () => {
     location.hash = explorerRoutePath('transactions', button.dataset.page);
@@ -200,7 +428,7 @@ function detailRows(pairs) {
 async function renderTransaction(hash) {
   showLoading('Chargement de la transaction indexée…');
   const tx = await api(`/transactions/${encodeURIComponent(hash)}`);
-  content.innerHTML = `<div class="page-heading"><div><h2 class="page-title">Détails de la transaction</h2><p class="subtle mono">${escapeHtml(tx.hash)}</p></div>${status(tx.status)}</div>
+  content.innerHTML = `${archiveNotice()}<div class="page-heading"><div><h2 class="page-title">Détails de la transaction</h2><p class="subtle mono">${escapeHtml(tx.hash)}</p></div>${status(tx.status)}</div>
     <section class="panel address-card">${detailRows([
       ['Hash', `<span class="mono">${escapeHtml(tx.hash)}</span>`],
       ['Statut du reçu', status(tx.status)],
@@ -219,7 +447,7 @@ async function renderTransaction(hash) {
 async function renderBlock(numberOrHash) {
   showLoading('Chargement du bloc indexé…');
   const block = await api(`/blocks/${encodeURIComponent(numberOrHash)}`);
-  content.innerHTML = `<div class="page-heading"><div><h2 class="page-title">Bloc ${number(block.number)}</h2><p class="subtle">Données canoniques de l’indexeur.</p></div></div>
+  content.innerHTML = `${archiveNotice()}<div class="page-heading"><div><h2 class="page-title">Bloc ${number(block.number)}</h2><p class="subtle">${offlineSnapshotUsed ? 'Données du dernier instantané indexé.' : 'Données canoniques de l’indexeur.'}</p></div></div>
     <section class="panel address-card">${detailRows([
       ['Numéro', escapeHtml(block.number)],
       ['Hash', `<span class="mono">${escapeHtml(block.hash)}</span>`],
@@ -238,10 +466,19 @@ async function renderAddress(address, page = 0) {
     api(`/address/${encodeURIComponent(address)}`),
     rpc('eth_getBalance', [address, 'latest'])
   ]);
-  const balance = wei(BigInt(balanceHex).toString());
+  const balance = balanceHex === null ? null : wei(BigInt(balanceHex).toString());
+  const publicSnapshot = offlineSnapshotUsed
+    ? await publicAddressSnapshot(address)
+    : null;
   const incomingRows = transactions.items;
-  content.innerHTML = `<div class="page-heading"><div><h2 class="page-title">Adresse</h2><p class="subtle mono">${escapeHtml(address)}</p></div></div>
-    <section class="panel address-card"><div class="stat-label">Solde natif actuel (Besu RPC)</div><div class="balance">${escapeHtml(balance)} DGV</div><div class="subtle">Entrantes : ${number(summary.incomingTransactions)} · Sortantes : ${number(summary.outgoingTransactions)}</div></section>
+  const balanceLabel = offlineSnapshotUsed
+    ? 'Dernier solde public archivé'
+    : 'Solde natif actuel (Besu RPC)';
+  const balanceNote = publicSnapshot
+    ? `${publicSnapshot.balanceSource === 'indexed-transfer-reconstruction' ? 'Reconstruit depuis les transferts indexés; non revérifié par RPC' : 'Dernier solde vérifié'} · bloc ${number(publicSnapshot.lastBlockNumber)} · ${escapeHtml(new Date(publicSnapshot.syncedAt).toLocaleString('fr-FR'))}`
+    : (balance === null ? 'Aucun solde public archivé pour cette adresse.' : '');
+  content.innerHTML = `${archiveNotice()}<div class="page-heading"><div><h2 class="page-title">Adresse</h2><p class="subtle mono">${escapeHtml(address)}</p></div></div>
+    <section class="panel address-card"><div class="stat-label">${balanceLabel}</div><div class="balance">${balance === null ? 'Indisponible' : `${escapeHtml(balance)} DGV`}</div><div class="subtle">${balanceNote}</div><div class="subtle">Entrantes : ${number(summary.incomingTransactions)} · Sortantes : ${number(summary.outgoingTransactions)}</div></section>
     <section class="panel" style="margin-top:18px"><div class="panel-head"><h2>Historique de l’adresse</h2></div><div class="table-wrap"><table><thead><tr><th>Hash</th><th>Expéditeur</th><th>Destinataire</th><th>Montant</th><th>Frais</th><th>Bloc</th><th>Statut</th></tr></thead><tbody>${txRows(incomingRows)}</tbody></table></div>${pagination(transactions.pagination.offset, transactions.pagination.total, 'address')}</section>`;
   content.querySelectorAll('[data-page]').forEach((button) => button.addEventListener('click', () => {
     location.hash = `${explorerRoutePath('address', address)}/${encodeURIComponent(button.dataset.page)}`;

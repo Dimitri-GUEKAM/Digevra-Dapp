@@ -1131,7 +1131,9 @@ export class App implements OnInit, OnDestroy {
     this.soldeDgv = Number(snapshot.balanceDgv);
     this.soldeDgvDisplay = snapshot.balanceDgv;
     this.soldeDgvSymbol = 'DGV';
-    this.soldeDgvMessage = 'Données non actualisées';
+    this.soldeDgvMessage = snapshot.balanceSource === 'indexed-transfer-reconstruction'
+      ? 'Solde reconstruit depuis les transferts indexés; non revérifié par RPC.'
+      : 'Données non actualisées';
     this.transactions = toIndexedTransactions(snapshot);
     this.transactionsLoading = false;
     this.transactionsTotal = snapshot.transactions.length;

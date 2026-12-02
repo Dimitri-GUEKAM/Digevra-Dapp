@@ -19,6 +19,7 @@ const SNAPSHOT_KEYS = new Set([
   'address',
   'balanceWei',
   'balanceDgv',
+  'balanceSource',
   'historyComplete',
   'transactions'
 ]);
@@ -77,6 +78,7 @@ export interface DigevraSnapshot {
   address: string;
   balanceWei: string;
   balanceDgv: string;
+  balanceSource?: 'rpc' | 'indexed-transfer-reconstruction';
   historyComplete: boolean;
   transactions: SnapshotTransaction[];
 }
@@ -123,6 +125,7 @@ interface SnapshotInput extends Record<string, unknown> {
   address?: unknown;
   balanceWei?: unknown;
   balanceDgv?: unknown;
+  balanceSource?: unknown;
   historyComplete?: unknown;
   transactions?: unknown;
 }
@@ -399,6 +402,10 @@ export function validateDigevraSnapshot(
       normalizeDgv(snapshot.balanceDgv, 'balanceDgv') !== balanceDgv) {
     throw new Error('Champ de snapshot incohérent : balanceDgv.');
   }
+  const balanceSource = snapshot.balanceSource ?? 'rpc';
+  if (balanceSource !== 'rpc' && balanceSource !== 'indexed-transfer-reconstruction') {
+    throw new Error('Source de solde invalide dans le snapshot.');
+  }
 
   const seenHashes = new Set<string>();
   const transactions = snapshot.transactions.map((transaction) =>
@@ -425,6 +432,7 @@ export function validateDigevraSnapshot(
     address: snapshot.address,
     balanceWei,
     balanceDgv,
+    balanceSource,
     historyComplete: true,
     transactions
   };

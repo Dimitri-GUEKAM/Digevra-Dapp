@@ -85,7 +85,10 @@ describe('SnapshotService', () => {
       '0x35b4336ef00ed099e030d29f925f2c69fd86b912.json'
     ), 'utf8')) as unknown;
     const validated = validateDigevraSnapshot(snapshot, ADDRESS);
-    expect(validated.balanceDgv).toBe('5000.0');
+    expect(validated.balanceDgv).toBe('4992.999999999895');
+    expect(validated.balanceSource).toBe('indexed-transfer-reconstruction');
+    expect(validated.lastBlockNumber).toBe(69572);
+    expect(validated.transactions).toHaveLength(9);
     expect(validated.transactions[0]).toMatchObject({
       hash: '0x954847f6c00699f1c5231c29d3027f1583e4c97da01917591681b435b316bde3',
       from: OTHER_ADDRESS.toLowerCase(),
@@ -96,6 +99,13 @@ describe('SnapshotService', () => {
       valueDgv: '5000.0',
       status: 1
     });
+  });
+
+  it('rejects unsupported balance provenance metadata', () => {
+    expect(() => validateDigevraSnapshot({
+      ...makeSnapshot(),
+      balanceSource: 'unverified'
+    }, ADDRESS)).toThrow(/Source de solde invalide/);
   });
 
   it('preserves verified counterparty addresses when supplied by a snapshot', () => {

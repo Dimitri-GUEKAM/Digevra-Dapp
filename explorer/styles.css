@@ -79,6 +79,7 @@ tbody tr:hover { background:#151e30; }
 .address-card { padding:20px; }
 .balance { font-size:32px; font-weight:750; color:#c1b4ff; }
 .message { margin:16px 0; border:1px solid #523951; border-radius:10px; padding:12px 14px; background:#281924; color:#ffc0c9; }
+.archive-notice { margin:16px 0; border:1px solid #66502d; border-radius:10px; padding:12px 14px; background:#282216; color:#f0d19a; line-height:1.55; }
 .empty,.loading { padding:34px 20px; text-align:center; color:#8996b0; }
 .demo-state { margin-top: 20px; padding: 22px; }
 .demo-state h2 { margin-top: 0; }

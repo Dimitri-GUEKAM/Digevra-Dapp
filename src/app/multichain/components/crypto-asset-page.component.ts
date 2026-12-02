@@ -22,6 +22,11 @@ import {
   readExternalTransaction,
   type TrackedExternalTransaction
 } from '../../external-transaction-tracking';
+import {
+  SnapshotService,
+  toIndexedTransactions
+} from '../../snapshot.service';
+import type { DigevraSnapshot } from '../../snapshot.service';
 
 interface BitcoinTransactionSummary {
   txid: string;
@@ -78,6 +83,8 @@ export class CryptoAssetPageComponent implements OnInit, OnDestroy {
   private routeSubscription: Subscription | null = null;
   private balanceSubscription: Subscription | null = null;
   private requestSequence = 0;
+  private digevraSnapshotRequest: Promise<DigevraSnapshot | null> | null = null;
+  private digevraSnapshotAddress: string | null = null;
   selectedWalletCanSign = false;
 
   constructor(
@@ -91,7 +98,8 @@ export class CryptoAssetPageComponent implements OnInit, OnDestroy {
     private readonly indexer: IndexerService,
     private readonly actions: CryptoAssetActionsService,
     private readonly transactionEngine: TransactionEngineService,
-    private readonly assetState: AssetStateService
+    private readonly assetState: AssetStateService,
+    private readonly snapshots: SnapshotService
   ) {}
 
   ngOnInit(): void {
@@ -130,7 +138,8 @@ export class CryptoAssetPageComponent implements OnInit, OnDestroy {
           } else if (cached.state === 'stale') {
             this.balance = cached.balance;
             this.balanceState = 'available';
-            this.balanceMessage = 'Dernier solde vérifié affiché; actualisation réseau indisponible.';
+            this.balanceMessage = cached.message ??
+              'Dernier solde vérifié affiché; actualisation réseau indisponible.';
           } else if (cached.state === 'unavailable' && this.balance === null) {
             this.balanceState = 'unavailable';
             this.balanceMessage = 'Les données du solde sont temporairement indisponibles.';
@@ -419,6 +428,9 @@ export class CryptoAssetPageComponent implements OnInit, OnDestroy {
       return;
     }
     if (!this.multiChain.hasBalanceEndpoint(networkId)) {
+      if (await this.applyPublicDigevraBalance(asset, address, selectedWalletId, requestId)) {
+        return;
+      }
       this.balanceState = 'unavailable';
       this.balanceMessage = 'Le fournisseur de données de ce réseau est indisponible.';
       this.storeUnavailableBalance(asset, selectedWalletId, this.balanceMessage, requestId);
@@ -458,6 +470,9 @@ export class CryptoAssetPageComponent implements OnInit, OnDestroy {
       this.cdr.detectChanges();
     } catch (error) {
       if (requestId !== this.requestSequence) return;
+      if (await this.applyPublicDigevraBalance(asset, address, selectedWalletId, requestId)) {
+        return;
+      }
       const cachedBalance = this.assetState.getBalance(selectedWalletId, asset.id);
       this.balance = cachedBalance?.balance || null;
       this.balanceState = cachedBalance?.balance ? 'available' : 'error';
@@ -471,6 +486,58 @@ export class CryptoAssetPageComponent implements OnInit, OnDestroy {
       this.storeUnavailableBalance(asset, selectedWalletId, this.balanceMessage, requestId);
       this.cdr.detectChanges();
     }
+  }
+
+  private async applyPublicDigevraBalance(
+    asset: CryptoAssetVariant,
+    address: string,
+    walletId: string,
+    requestId: number
+  ): Promise<boolean> {
+    if (asset.id !== 'dgv-digevra') return false;
+    const snapshot = await this.loadPublicDigevraSnapshot(address);
+    if (
+      requestId !== this.requestSequence ||
+      !snapshot ||
+      snapshot.address.toLowerCase() !== address.toLowerCase()
+    ) {
+      return false;
+    }
+
+    const message = snapshot.balanceSource === 'indexed-transfer-reconstruction'
+      ? `Solde reconstruit depuis les transferts indexés au bloc ${snapshot.lastBlockNumber} (${new Date(snapshot.syncedAt).toLocaleString('fr-FR')}); non revérifié par le RPC.`
+      : `Dernier solde vérifié au bloc ${snapshot.lastBlockNumber} (${new Date(snapshot.syncedAt).toLocaleString('fr-FR')}); le réseau est hors ligne.`;
+    this.balance = snapshot.balanceDgv;
+    this.balanceState = 'available';
+    this.balanceMessage = message;
+    this.assetState.setBalance({
+      assetId: asset.id,
+      walletId,
+      networkId: asset.networkId,
+      balance: snapshot.balanceDgv,
+      state: 'stale',
+      updatedAt: Date.parse(snapshot.syncedAt),
+      message
+    });
+    this.cdr.detectChanges();
+    return true;
+  }
+
+  private async loadPublicDigevraSnapshot(address: string): Promise<DigevraSnapshot | null> {
+    const normalizedAddress = address.toLowerCase();
+    if (
+      !this.digevraSnapshotRequest ||
+      this.digevraSnapshotAddress !== normalizedAddress
+    ) {
+      this.digevraSnapshotAddress = normalizedAddress;
+      this.digevraSnapshotRequest = this.snapshots.load(address)
+        .then((result) => result.snapshot)
+        .catch((error: unknown) => {
+          this.logNetworkError('Snapshot public DIGEVRA', error);
+          return null;
+        });
+    }
+    return this.digevraSnapshotRequest;
   }
 
   private storeUnavailableBalance(
@@ -592,11 +659,18 @@ export class CryptoAssetPageComponent implements OnInit, OnDestroy {
       this.cdr.detectChanges();
     } catch (error) {
       if (requestId === this.requestSequence) {
-        this.transactionsMessage = this.networkError(
-          'Historique DIGEVRA',
-          error,
-          'Historique DIGEVRA temporairement indisponible.'
-        );
+        this.logNetworkError('Historique DIGEVRA', error);
+        const snapshot = await this.loadPublicDigevraSnapshot(this.address);
+        if (
+          requestId === this.requestSequence &&
+          snapshot?.historyComplete &&
+          snapshot.address.toLowerCase() === this.address.toLowerCase()
+        ) {
+          this.transactions = toIndexedTransactions(snapshot);
+          this.transactionsMessage = `Dernier historique indexé au bloc ${snapshot.lastBlockNumber} (${new Date(snapshot.syncedAt).toLocaleString('fr-FR')}); données non actualisées.`;
+        } else if (requestId === this.requestSequence) {
+          this.transactionsMessage = 'Historique DIGEVRA temporairement indisponible.';
+        }
         this.cdr.detectChanges();
       }
     }

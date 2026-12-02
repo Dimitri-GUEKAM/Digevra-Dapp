@@ -57,6 +57,7 @@ jobs:
           test -f dist/dapp-frontend/browser/digevra-config.js
           test -f dist/dapp-frontend/browser/explorer/index.html
           test -f dist/dapp-frontend/browser/explorer/explorer.js
+          test -f dist/dapp-frontend/browser/snapshots/explorer/index.json
 
       - name: Upload website
         uses: actions/upload-pages-artifact@v3

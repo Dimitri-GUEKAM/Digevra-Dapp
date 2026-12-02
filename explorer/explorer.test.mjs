@@ -1,8 +1,41 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import test from 'node:test';
 import { JSDOM } from 'jsdom';
 
-test('shows an honest demo dashboard without requesting fictitious blockchain data', async () => {
+const archive = JSON.parse(readFileSync(resolve(
+  process.cwd(),
+  'public',
+  'snapshots',
+  'explorer',
+  'index.json'
+), 'utf8'));
+const publicManifest = JSON.parse(readFileSync(resolve(
+  process.cwd(),
+  'public',
+  'snapshots',
+  'digevra',
+  'manifest.json'
+), 'utf8'));
+const publicSnapshot = JSON.parse(readFileSync(resolve(
+  process.cwd(),
+  'public',
+  'snapshots',
+  'digevra',
+  '0x35b4336ef00ed099e030d29f925f2c69fd86b912.json'
+), 'utf8'));
+const PUBLIC_ADDRESS = publicManifest.addresses[0];
+const ARCHIVE_VERSION = '012345abcdef';
+
+function jsonResponse(payload) {
+  return new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: { 'content-type': 'application/json' }
+  });
+}
+
+test('loads the archived dashboard when no live endpoints are configured', async () => {
   const dom = new JSDOM(
     '<a id="wallet-link"></a><form id="search-form"><input id="search-input"></form><div id="global-message" hidden></div><section id="content"></section>',
     { url: 'https://dimitri-guekam.github.io/Digevra-Dapp/explorer/' }
@@ -12,16 +45,19 @@ test('shows an honest demo dashboard without requesting fictitious blockchain da
     window: globalThis.window,
     location: globalThis.location,
     fetch: globalThis.fetch,
-    DIGEVRA_CONFIG: globalThis.DIGEVRA_CONFIG
+    DIGEVRA_CONFIG: globalThis.DIGEVRA_CONFIG,
+    DIGEVRA_ARCHIVE_VERSION: globalThis.DIGEVRA_ARCHIVE_VERSION
   };
-  let fetchCount = 0;
+  const requestedUrls = [];
   globalThis.document = dom.window.document;
   globalThis.window = dom.window;
   globalThis.location = dom.window.location;
-  globalThis.fetch = async () => {
-    fetchCount++;
-    throw new Error('Demo page must not request blockchain data.');
+  globalThis.fetch = async (url) => {
+    requestedUrls.push(String(url));
+    if (String(url).includes('/snapshots/explorer/index.json')) return jsonResponse(archive);
+    throw new Error(`Unexpected offline Explorer request: ${String(url)}`);
   };
+  globalThis.DIGEVRA_ARCHIVE_VERSION = ARCHIVE_VERSION;
   globalThis.DIGEVRA_CONFIG = {
     deploymentMode: 'demo',
     chainId: 20261019,
@@ -36,14 +72,129 @@ test('shows an honest demo dashboard without requesting fictitious blockchain da
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     const content = document.querySelector('#content').textContent;
-    assert.match(content, /Mode démonstration/);
-    assert.match(content, /Aucun historique fictif n’est affiché/);
-    assert.match(content, /Envoi de transactionsDésactivé/);
-    assert.equal(fetchCount, 0);
+    assert.match(content, /Données archivées/);
+    assert.match(content, /Mode archive/);
+    assert.match(content, /bloc 69(?:,|\s)572/);
+    assert.equal(requestedUrls.length, 1);
+    assert.match(requestedUrls[0], new RegExp(`index\\.json\\?v=${ARCHIVE_VERSION}$`));
     assert.equal(
       document.querySelector('#wallet-link').href,
       'https://dimitri-guekam.github.io/Digevra-Dapp/'
     );
+  } finally {
+    dom.window.close();
+    for (const [name, value] of Object.entries(previousGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  }
+});
+
+test('shows the public DGV balance and archived history only for an allowlisted address', async () => {
+  const address = PUBLIC_ADDRESS;
+  const dom = new JSDOM(
+    '<a id="wallet-link"></a><form id="search-form"><input id="search-input"></form><div id="global-message" hidden></div><section id="content"></section>',
+    { url: `https://dimitri-guekam.github.io/Digevra-Dapp/explorer/#/address/${address}` }
+  );
+  const previousGlobals = {
+    document: globalThis.document,
+    window: globalThis.window,
+    location: globalThis.location,
+    fetch: globalThis.fetch,
+    DIGEVRA_CONFIG: globalThis.DIGEVRA_CONFIG,
+    DIGEVRA_ARCHIVE_VERSION: globalThis.DIGEVRA_ARCHIVE_VERSION
+  };
+  globalThis.document = dom.window.document;
+  globalThis.window = dom.window;
+  globalThis.location = dom.window.location;
+  globalThis.DIGEVRA_ARCHIVE_VERSION = ARCHIVE_VERSION;
+  globalThis.DIGEVRA_CONFIG = {
+    deploymentMode: 'demo',
+    chainId: 20261019,
+    rpcUrl: '',
+    indexerApiUrl: '',
+    walletUrl: 'https://dimitri-guekam.github.io/Digevra-Dapp/',
+    explorerUrl: 'https://dimitri-guekam.github.io/Digevra-Dapp/explorer/'
+  };
+  globalThis.fetch = async (url) => {
+    const requestedUrl = String(url);
+    if (requestedUrl.includes('/snapshots/explorer/index.json')) return jsonResponse(archive);
+    if (requestedUrl.endsWith('/snapshots/digevra/manifest.json')) return jsonResponse(publicManifest);
+    if (requestedUrl.endsWith(`/${address.toLowerCase()}.json`)) return jsonResponse(publicSnapshot);
+    throw new Error(`Unexpected offline Explorer request: ${requestedUrl}`);
+  };
+
+  try {
+    await import('./explorer.js?allowlisted-address-archive-regression');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const content = document.querySelector('#content').textContent;
+    assert.match(content, /Mode archive/);
+    assert.match(content, /Dernier solde public archivé/);
+    assert.match(content, /4992\.999999999895 DGV/);
+    assert.match(content, /non revérifié par RPC/);
+    assert.match(content, /Historique de l’adresse/);
+    assert.ok(document.querySelector(
+      'a[title="0x954847f6c00699f1c5231c29d3027f1583e4c97da01917591681b435b316bde3"]'
+    ));
+    assert.equal(document.querySelector('#global-message').hidden, true);
+  } finally {
+    dom.window.close();
+    for (const [name, value] of Object.entries(previousGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  }
+});
+
+test('does not expose a balance snapshot for a non-allowlisted address', async () => {
+  const address = '0x1111111111111111111111111111111111111111';
+  const dom = new JSDOM(
+    `<a id="wallet-link"></a><form id="search-form"><input id="search-input"></form><div id="global-message" hidden></div><section id="content"></section>`,
+    { url: `https://dimitri-guekam.github.io/Digevra-Dapp/explorer/#/address/${address}` }
+  );
+  const previousGlobals = {
+    document: globalThis.document,
+    window: globalThis.window,
+    location: globalThis.location,
+    fetch: globalThis.fetch,
+    DIGEVRA_CONFIG: globalThis.DIGEVRA_CONFIG,
+    DIGEVRA_ARCHIVE_VERSION: globalThis.DIGEVRA_ARCHIVE_VERSION
+  };
+  const requestedUrls = [];
+  globalThis.document = dom.window.document;
+  globalThis.window = dom.window;
+  globalThis.location = dom.window.location;
+  globalThis.DIGEVRA_ARCHIVE_VERSION = ARCHIVE_VERSION;
+  globalThis.DIGEVRA_CONFIG = {
+    deploymentMode: 'demo',
+    chainId: 20261019,
+    rpcUrl: '',
+    indexerApiUrl: '',
+    walletUrl: 'https://dimitri-guekam.github.io/Digevra-Dapp/',
+    explorerUrl: 'https://dimitri-guekam.github.io/Digevra-Dapp/explorer/'
+  };
+  globalThis.fetch = async (url) => {
+    const requestedUrl = String(url);
+    requestedUrls.push(requestedUrl);
+    if (requestedUrl.includes('/snapshots/explorer/index.json')) return jsonResponse(archive);
+    if (requestedUrl.endsWith('/snapshots/digevra/manifest.json')) return jsonResponse(publicManifest);
+    throw new Error(`Unexpected offline Explorer request: ${requestedUrl}`);
+  };
+
+  try {
+    await import('./explorer.js?non-allowlisted-address-archive-regression');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const content = document.querySelector('#content').textContent;
+    assert.match(content, /Indisponible/, document.querySelector('#global-message').textContent);
+    assert.match(content, /Aucun solde public archivé pour cette adresse/);
+    assert.doesNotMatch(content, /Dernier solde public archivé[^]*?\d+(?:\.\d+)? DGV/);
+    assert.equal(
+      requestedUrls.some((url) => url.endsWith(`/${address}.json`)),
+      false
+    );
+    assert.equal(document.querySelector('#global-message').hidden, true);
   } finally {
     dom.window.close();
     for (const [name, value] of Object.entries(previousGlobals)) {
