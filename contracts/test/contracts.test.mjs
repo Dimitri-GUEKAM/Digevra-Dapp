@@ -139,12 +139,17 @@ test('pays five percent royalty, seller proceeds, and transfers ownership atomic
     .find((event) => event?.name === 'NFTListed');
   assert.ok(listingLog);
 
-  const royaltyBefore = await provider.getBalance(await royaltyReceiver.getAddress());
-  const sellerBefore = await provider.getBalance(await seller.getAddress());
+  const royaltyReceiverAddress = await royaltyReceiver.getAddress();
+  const sellerAddress = await seller.getAddress();
+  const royaltyBefore = await provider.getBalance(
+    royaltyReceiverAddress,
+    listingReceipt.blockNumber
+  );
+  const sellerBefore = await provider.getBalance(sellerAddress, listingReceipt.blockNumber);
   const saleTx = await market.connect(buyer).buyNFT(1, { value: parseEther('100') });
   const receipt = await saleTx.wait();
-  const royaltyAfter = await provider.getBalance(await royaltyReceiver.getAddress());
-  const sellerAfter = await provider.getBalance(await seller.getAddress());
+  const royaltyAfter = await provider.getBalance(royaltyReceiverAddress, receipt.blockNumber);
+  const sellerAfter = await provider.getBalance(sellerAddress, receipt.blockNumber);
 
   assert.equal(royaltyAfter - royaltyBefore, parseEther('5'));
   assert.equal(sellerAfter - sellerBefore, parseEther('95'));
