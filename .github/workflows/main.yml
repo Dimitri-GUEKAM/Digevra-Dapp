@@ -33,7 +33,7 @@ jobs:
         run: npm ci
 
       - name: Install contract dependencies
-        run: npm ci --prefix contracts
+        run: npm ci --omit=optional --prefix contracts
 
       - name: Type-check tests
         run: npx tsc -p tsconfig.spec.json --noEmit

@@ -19,13 +19,15 @@ community royalties go to the original creator. Both are fixed at 5%.
 
 ```powershell
 cd .\contracts
-npm ci
+npm ci --omit=optional
 npm test
 npm run compile
 ```
 
 Tests use a temporary in-memory Ganache chain configured with Chain ID
 `20261019`; they do not connect to, or modify, DIGEVRA.
+Omitting optional packages avoids platform-specific Ganache dependencies;
+Ganache uses its JavaScript implementation when a native binding is unavailable.
 
 ## Deploy gate (not executed automatically)
 
