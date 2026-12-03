@@ -20,6 +20,7 @@ import {
   TokenConfig
 } from './multichain/models/network';
 import { CryptoAssetListComponent } from './multichain/components/crypto-asset-list.component';
+import { NftMarketplaceComponent } from './multichain/components/nft-marketplace.component';
 import { ReceiveModalComponent } from './multichain/components/receive-modal.component';
 import { CRYPTO_ASSETS } from './multichain/config/assets';
 import { MULTICHAIN_NETWORK_BY_ID } from './multichain/config/networks';
@@ -262,6 +263,7 @@ const BALANCE_NETWORKS: readonly MultiChainNetworkId[] = [
     FormsModule,
     MultiChainAssetsComponent,
     CryptoAssetListComponent,
+    NftMarketplaceComponent,
     ReceiveModalComponent,
     RouterOutlet
   ],
@@ -319,6 +321,31 @@ export class App implements OnInit, OnDestroy {
 
   get activeNetwork() {
     return NETWORKS[this.activeNetworkKey];
+  }
+
+  get nftProvider(): JsonRpcProvider | null {
+    return this.activeNetworkKey === 'digevra-local' && this.rpcConnected
+      ? this.rpcProvider
+      : null;
+  }
+
+  get nftSigner(): Wallet | HDNodeWallet | null {
+    if (
+      !this.vaultUnlocked ||
+      this.activeWalletReadOnly ||
+      this.activeNetworkKey !== 'digevra-local' ||
+      !this.unlockedWallet ||
+      this.unlockedWallet.address.toLowerCase() !== this.adresseWallet.toLowerCase()
+    ) {
+      return null;
+    }
+    return this.unlockedWallet;
+  }
+
+  get nftNetworkVerified(): boolean {
+    return this.activeNetworkKey === 'digevra-local' &&
+      this.rpcConnected &&
+      this.actualChainId === 20261019;
   }
 
   get welcomeName(): string {
@@ -3981,19 +4008,11 @@ export class App implements OnInit, OnDestroy {
     this.vueActive = 'nft';
     this.persistActiveView();
     void this.router.navigateByUrl('/nft');
-    this.afficherBientotDisponible('NFT');
   }
 
-  afficherBientotDisponible(fonctionnalite: string): void {
-    this.messageNavigation = `${fonctionnalite} — bientôt disponible.`;
-    if (this.navigationMessageTimeoutId) {
-      clearTimeout(this.navigationMessageTimeoutId);
-    }
-    this.navigationMessageTimeoutId = setTimeout(() => {
-      this.messageNavigation = '';
-      this.navigationMessageTimeoutId = null;
-      this.cdr.detectChanges();
-    }, 3500);
+  actualiserApresNft(): void {
+    void this.actualiserDonneesReseau();
+    void this.chargerHistorique(0);
   }
 
   afficherNotifications(): void {

@@ -40,6 +40,38 @@ export interface CompleteAddressHistory {
   historyComplete: boolean;
 }
 
+export interface IndexedNft {
+  contractAddress: string;
+  tokenId: string;
+  owner: string;
+  transactionHash: string;
+  blockNumber: number;
+  transactionIndex: number;
+  logIndex: number;
+  timestamp: number;
+}
+
+export interface IndexedNftEvent {
+  transactionHash: string;
+  logIndex: number;
+  eventName: string;
+  contractAddress: string;
+  nftAddress: string;
+  tokenId: string | null;
+  listingId: string | null;
+  from: string | null;
+  to: string | null;
+  seller: string | null;
+  buyer: string | null;
+  priceWei: string | null;
+  previousPriceWei: string | null;
+  royaltyReceiver: string | null;
+  royaltyWei: string | null;
+  blockNumber: number;
+  transactionIndex: number;
+  timestamp: number;
+}
+
 const MAX_SNAPSHOT_TRANSACTIONS = 5000;
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_ATTEMPTS = 2;
@@ -164,6 +196,31 @@ export class IndexerService {
 
   async getAddressSummary<T = Record<string, unknown>>(address: string): Promise<T> {
     return this.getJson(`${INDEXER_API_BASE_URL}/address/${encodeURIComponent(address)}`);
+  }
+
+  async getNfts(owner: string, limit = 100, offset = 0): Promise<IndexedPage<IndexedNft>> {
+    if (!/^0x[a-fA-F0-9]{40}$/.test(owner)) {
+      throw new Error('Adresse EVM invalide pour la recherche de NFT.');
+    }
+    return this.getJson(
+      `${INDEXER_API_BASE_URL}/nfts?owner=${encodeURIComponent(owner)}` +
+        `&limit=${encodeURIComponent(String(limit))}&offset=${encodeURIComponent(String(offset))}`
+    );
+  }
+
+  async getNftEvents(
+    address?: string,
+    contractAddress?: string,
+    tokenId?: string
+  ): Promise<IndexedPage<IndexedNftEvent>> {
+    if (address && !/^0x[a-fA-F0-9]{40}$/.test(address)) {
+      throw new Error('Adresse EVM invalide pour la recherche d’événements NFT.');
+    }
+    const query = new URLSearchParams({ limit: '100', offset: '0' });
+    if (address) query.set('address', address);
+    if (contractAddress) query.set('contract', contractAddress);
+    if (tokenId) query.set('tokenId', tokenId);
+    return this.getJson(`${INDEXER_API_BASE_URL}/nft-events?${query}`);
   }
 
   private async getJson<T>(url: string): Promise<T> {

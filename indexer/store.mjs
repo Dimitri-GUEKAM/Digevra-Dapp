@@ -41,6 +41,31 @@ export class IndexStore {
         ON indexed_transactions(lower(from_address), block_number DESC);
       CREATE INDEX IF NOT EXISTS transactions_to_address
         ON indexed_transactions(lower(to_address), block_number DESC);
+      CREATE TABLE IF NOT EXISTS nft_events (
+        transaction_hash TEXT NOT NULL,
+        log_index INTEGER NOT NULL,
+        event_name TEXT NOT NULL,
+        contract_address TEXT NOT NULL,
+        nft_address TEXT NOT NULL,
+        token_id TEXT,
+        listing_id TEXT,
+        from_address TEXT,
+        to_address TEXT,
+        seller_address TEXT,
+        buyer_address TEXT,
+        price_wei TEXT,
+        previous_price_wei TEXT,
+        royalty_receiver TEXT,
+        royalty_wei TEXT,
+        block_number INTEGER NOT NULL REFERENCES blocks(number) ON DELETE CASCADE,
+        transaction_index INTEGER NOT NULL,
+        timestamp INTEGER NOT NULL,
+        PRIMARY KEY(transaction_hash, log_index)
+      ) STRICT;
+      CREATE INDEX IF NOT EXISTS nft_events_token_order
+        ON nft_events(lower(nft_address), token_id, block_number DESC, log_index DESC);
+      CREATE INDEX IF NOT EXISTS nft_events_wallet_order
+        ON nft_events(lower(from_address), lower(to_address), block_number DESC);
       CREATE TABLE IF NOT EXISTS index_metadata (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -69,7 +94,7 @@ export class IndexStore {
     }
   }
 
-  saveBlock(block, transactions) {
+  saveBlock(block, transactions, nftEvents = []) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       this.db.prepare(`
@@ -119,6 +144,54 @@ export class IndexStore {
           transaction.feeWei,
           transaction.status,
           block.timestamp
+        );
+      }
+
+      const insertNftEvent = this.db.prepare(`
+        INSERT INTO nft_events(
+          transaction_hash, log_index, event_name, contract_address, nft_address,
+          token_id, listing_id, from_address, to_address, seller_address,
+          buyer_address, price_wei, previous_price_wei, royalty_receiver, royalty_wei,
+          block_number, transaction_index, timestamp
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(transaction_hash, log_index) DO UPDATE SET
+          event_name = excluded.event_name,
+          contract_address = excluded.contract_address,
+          nft_address = excluded.nft_address,
+          token_id = excluded.token_id,
+          listing_id = excluded.listing_id,
+          from_address = excluded.from_address,
+          to_address = excluded.to_address,
+          seller_address = excluded.seller_address,
+          buyer_address = excluded.buyer_address,
+          price_wei = excluded.price_wei,
+          previous_price_wei = excluded.previous_price_wei,
+          royalty_receiver = excluded.royalty_receiver,
+          royalty_wei = excluded.royalty_wei,
+          block_number = excluded.block_number,
+          transaction_index = excluded.transaction_index,
+          timestamp = excluded.timestamp
+      `);
+      for (const event of nftEvents) {
+        insertNftEvent.run(
+          event.transactionHash,
+          event.logIndex,
+          event.eventName,
+          event.contractAddress,
+          event.nftAddress,
+          event.tokenId,
+          event.listingId,
+          event.fromAddress,
+          event.toAddress,
+          event.sellerAddress,
+          event.buyerAddress,
+          event.priceWei,
+          event.previousPriceWei,
+          event.royaltyReceiver,
+          event.royaltyWei,
+          block.number,
+          event.transactionIndex,
+          event.timestamp
         );
       }
 
@@ -224,6 +297,89 @@ export class IndexStore {
       'SELECT COUNT(*) AS count FROM indexed_transactions WHERE lower(from_address) = ?'
     ).get(canonical).count);
     return { address, incomingTransactions: incoming, outgoingTransactions: outgoing };
+  }
+
+  listNfts({ owner, limit, offset }) {
+    const filter = owner ? 'WHERE lower(owner) = ?' : '';
+    const params = owner ? [owner.toLowerCase()] : [];
+    const items = this.db.prepare(`
+      WITH latest_transfers AS (
+        SELECT nft_address, token_id, to_address AS owner,
+          transaction_hash, block_number, transaction_index, log_index, timestamp,
+          ROW_NUMBER() OVER (
+            PARTITION BY lower(nft_address), token_id
+            ORDER BY block_number DESC, transaction_index DESC, log_index DESC
+          ) AS position
+        FROM nft_events
+        WHERE event_name = 'Transfer' AND token_id IS NOT NULL
+      )
+      SELECT nft_address AS contractAddress, token_id AS tokenId, owner,
+        transaction_hash AS transactionHash, block_number AS blockNumber,
+        transaction_index AS transactionIndex, log_index AS logIndex, timestamp
+      FROM latest_transfers
+      ${filter ? `${filter} AND position = 1` : 'WHERE position = 1'}
+        AND lower(owner) != '0x0000000000000000000000000000000000000000'
+      ORDER BY block_number DESC, transaction_index DESC, log_index DESC
+      LIMIT ? OFFSET ?
+    `).all(...params, limit, offset);
+    const total = Number(this.db.prepare(`
+      WITH latest_transfers AS (
+        SELECT nft_address, token_id, to_address AS owner,
+          ROW_NUMBER() OVER (
+            PARTITION BY lower(nft_address), token_id
+            ORDER BY block_number DESC, transaction_index DESC, log_index DESC
+          ) AS position
+        FROM nft_events
+        WHERE event_name = 'Transfer' AND token_id IS NOT NULL
+      )
+      SELECT COUNT(*) AS count FROM latest_transfers
+      ${filter ? `${filter} AND position = 1` : 'WHERE position = 1'}
+        AND lower(owner) != '0x0000000000000000000000000000000000000000'
+    `).get(...params).count);
+    return { items, total };
+  }
+
+  listNftEvents({ address, nftAddress, tokenId, transactionHash, limit, offset }) {
+    const filters = [];
+    const params = [];
+    if (address) {
+      filters.push(`(
+        lower(from_address) = ? OR lower(to_address) = ? OR
+        lower(seller_address) = ? OR lower(buyer_address) = ?
+      )`);
+      params.push(...Array(4).fill(address.toLowerCase()));
+    }
+    if (nftAddress) {
+      filters.push('lower(nft_address) = ?');
+      params.push(nftAddress.toLowerCase());
+    }
+    if (tokenId !== undefined) {
+      filters.push('token_id = ?');
+      params.push(String(tokenId));
+    }
+    if (transactionHash) {
+      filters.push('lower(transaction_hash) = ?');
+      params.push(transactionHash.toLowerCase());
+    }
+    const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
+    const rows = this.db.prepare(`
+      SELECT transaction_hash AS transactionHash, log_index AS logIndex,
+        event_name AS eventName, contract_address AS contractAddress,
+        nft_address AS nftAddress, token_id AS tokenId, listing_id AS listingId,
+        from_address AS "from", to_address AS "to",
+        seller_address AS seller, buyer_address AS buyer,
+        price_wei AS priceWei, previous_price_wei AS previousPriceWei,
+        royalty_receiver AS royaltyReceiver,
+        royalty_wei AS royaltyWei, block_number AS blockNumber,
+        transaction_index AS transactionIndex, timestamp
+      FROM nft_events ${where}
+      ORDER BY block_number DESC, transaction_index DESC, log_index DESC
+      LIMIT ? OFFSET ?
+    `).all(...params, limit, offset);
+    const total = Number(this.db.prepare(
+      `SELECT COUNT(*) AS count FROM nft_events ${where}`
+    ).get(...params).count);
+    return { items: rows, total };
   }
 
   close() {

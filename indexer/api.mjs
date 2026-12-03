@@ -143,6 +143,60 @@ async function handleRequest(request, response, { store, getStatus, chainId }) {
       return;
     }
 
+    if (parts[1] === 'nfts' && parts.length === 2) {
+      const { limit, offset } = pageParameters(url.searchParams);
+      const owner = url.searchParams.get('owner');
+      if (owner && !ADDRESS_PATTERN.test(owner)) {
+        json(response, 400, { error: 'Invalid EVM owner address.' });
+        return;
+      }
+      json(response, 200, paged(
+        store.listNfts({ limit, offset, owner }),
+        limit,
+        offset,
+        status
+      ));
+      return;
+    }
+
+    if (parts[1] === 'nft-events' && parts.length === 2) {
+      const { limit, offset } = pageParameters(url.searchParams);
+      const address = url.searchParams.get('address');
+      const nftAddress = url.searchParams.get('contract');
+      const tokenId = url.searchParams.get('tokenId');
+      const transactionHash = url.searchParams.get('transactionHash');
+      if (address && !ADDRESS_PATTERN.test(address)) {
+        json(response, 400, { error: 'Invalid EVM address.' });
+        return;
+      }
+      if (nftAddress && !ADDRESS_PATTERN.test(nftAddress)) {
+        json(response, 400, { error: 'Invalid NFT contract address.' });
+        return;
+      }
+      if (tokenId !== null && !/^\d{1,78}$/.test(tokenId)) {
+        json(response, 400, { error: 'Invalid NFT token ID.' });
+        return;
+      }
+      if (transactionHash && !HASH_PATTERN.test(transactionHash)) {
+        json(response, 400, { error: 'Invalid NFT transaction hash.' });
+        return;
+      }
+      json(response, 200, paged(
+        store.listNftEvents({
+          address,
+          nftAddress,
+          tokenId: tokenId ?? undefined,
+          transactionHash: transactionHash ?? undefined,
+          limit,
+          offset
+        }),
+        limit,
+        offset,
+        status
+      ));
+      return;
+    }
+
     if (parts[1] === 'address' && parts.length === 3) {
       if (!ADDRESS_PATTERN.test(parts[2])) {
         json(response, 400, { error: 'Invalid EVM address.' });

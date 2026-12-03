@@ -1,9 +1,60 @@
+import { Interface } from 'ethers';
+
+const NFT_EVENTS = new Interface([
+  'event Transfer(address indexed from,address indexed to,uint256 indexed tokenId)',
+  'event NFTListed(uint256 indexed listingId,address indexed nft,uint256 indexed tokenId,address seller,uint256 price)',
+  'event ListingPriceUpdated(uint256 indexed listingId,address indexed nft,uint256 indexed tokenId,uint256 oldPrice,uint256 newPrice)',
+  'event ListingCancelled(uint256 indexed listingId,address indexed nft,uint256 indexed tokenId)',
+  'event NFTSold(uint256 indexed listingId,address indexed nft,uint256 indexed tokenId,address seller,address buyer,uint256 price,address royaltyReceiver,uint256 royaltyAmount)'
+]);
+
+function mapNftLog(log, timestamp) {
+  if (!NFT_EVENTS.getEvent(log.topics[0])) return null;
+  const parsed = NFT_EVENTS.parseLog({ topics: log.topics, data: log.data });
+  if (!parsed) return null;
+  const args = parsed.args;
+  const nftAddress = args.nft ?? log.address;
+  return {
+    eventName: parsed.name,
+    contractAddress: log.address.toLowerCase(),
+    nftAddress: nftAddress.toLowerCase(),
+    tokenId: args.tokenId === undefined ? null : args.tokenId.toString(),
+    listingId: args.listingId === undefined ? null : args.listingId.toString(),
+    fromAddress: args.from?.toLowerCase() ?? null,
+    toAddress: args.to?.toLowerCase() ?? null,
+    sellerAddress: args.seller?.toLowerCase() ?? null,
+    buyerAddress: args.buyer?.toLowerCase() ?? null,
+    priceWei: args.price === undefined
+      ? args.newPrice === undefined ? null : args.newPrice.toString()
+      : args.price.toString(),
+    previousPriceWei: args.oldPrice === undefined ? null : args.oldPrice.toString(),
+    royaltyReceiver: args.royaltyReceiver?.toLowerCase() ?? null,
+    royaltyWei: args.royaltyAmount === undefined ? null : args.royaltyAmount.toString(),
+    transactionHash: log.transactionHash.toLowerCase(),
+    blockNumber: Number(BigInt(log.blockNumber)),
+    transactionIndex: Number(BigInt(log.transactionIndex)),
+    logIndex: Number(BigInt(log.logIndex)),
+    timestamp
+  };
+}
+
 export class BlockchainIndexer {
-  constructor({ rpc, store, chainId, startBlock = 0 }) {
+  constructor({
+    rpc,
+    store,
+    chainId,
+    startBlock = 0,
+    nftContractAddresses = [],
+    marketplaceAddress = ''
+  }) {
     this.rpc = rpc;
     this.store = store;
     this.chainId = chainId;
     this.startBlock = startBlock;
+    this.trackedContracts = [...new Set([
+      ...nftContractAddresses,
+      marketplaceAddress
+    ].filter(Boolean).map((address) => address.toLowerCase()))];
     this.status = {
       state: 'starting',
       rpcConnected: false,
@@ -85,13 +136,22 @@ export class BlockchainIndexer {
           });
         }
 
+        const nftLogs = this.trackedContracts.length > 0
+          ? await this.rpc.getLogs(nextBlock, this.trackedContracts)
+          : [];
+        const nftEvents = nftLogs
+          .filter((log) => !log.removed &&
+            this.trackedContracts.includes(log.address.toLowerCase()))
+          .map((log) => mapNftLog(log, Number(BigInt(block.timestamp))))
+          .filter(Boolean);
+
         this.store.saveBlock({
           number: nextBlock,
           hash: block.hash,
           parentHash: block.parentHash,
           timestamp: Number(BigInt(block.timestamp)),
           transactions: block.transactions
-        }, nativeTransactions);
+        }, nativeTransactions, nftEvents);
         this.status.lastIndexedBlock = nextBlock;
         this.status.updatedAt = new Date().toISOString();
         nextBlock += 1;

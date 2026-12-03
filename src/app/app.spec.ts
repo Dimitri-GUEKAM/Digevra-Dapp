@@ -768,16 +768,6 @@ describe('App', () => {
     fixture.destroy();
   });
 
-  it('shows an accessible coming-soon message for the NFT navigation item', () => {
-    const fixture = TestBed.createComponent(App);
-    const app = fixture.componentInstance;
-
-    app.afficherBientotDisponible('NFT');
-
-    expect(app.messageNavigation).toBe('NFT — bientôt disponible.');
-    fixture.destroy();
-  });
-
   it('uses the URL as the source of truth for activity, settings, and NFT navigation', async () => {
     const fixture = TestBed.createComponent(App);
     const app = fixture.componentInstance;
@@ -800,8 +790,9 @@ describe('App', () => {
     fixture.detectChanges();
     expect(app.vueActive).toBe('nft');
     expect(router.url).toBe('/nft');
+    expect(fixture.nativeElement.textContent).toContain('NFT & Marketplace');
     expect(fixture.nativeElement.textContent).toContain(
-      'Cette fonctionnalité sera bientôt disponible.'
+      'Aucun RPC DIGEVRA vérifié n’est disponible.'
     );
 
     await router.navigateByUrl('/');

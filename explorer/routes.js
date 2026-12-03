@@ -2,6 +2,7 @@ const EXPLORER_ROUTES = Object.freeze({
   home: '/',
   blocks: '/blocks',
   transactions: '/transactions',
+  nfts: '/nfts',
   block: '/block',
   transaction: '/transaction',
   address: '/address'

@@ -42,29 +42,25 @@ const api = async (path) => {
   if (!indexerBaseUrl) {
     return archivedApi(path);
   }
+  let response;
   try {
-    const response = await fetch(`${indexerBaseUrl}${path}`, {
+    response = await fetch(`${indexerBaseUrl}${path}`, {
       headers: { accept: 'application/json' }
     });
-    const payload = await response.json().catch(() => null);
-    if (response.ok) {
-      if (!payload || typeof payload !== 'object') {
-        throw new Error('Réponse JSON invalide de l’indexeur.');
-      }
-      return payload;
-    }
-    if (response.status < 500) {
-      throw new Error(payload?.error ?? `API indisponible (HTTP ${response.status}).`);
-    }
-    return await archivedApi(path);
   } catch (error) {
-    if (error instanceof Error &&
-        (error.message.startsWith('Réponse JSON invalide') ||
-         error.message.startsWith('API indisponible (HTTP 4'))) {
-      throw error;
-    }
     return archivedApi(path);
   }
+  const payload = await response.json().catch(() => null);
+  if (response.ok) {
+    if (!payload || typeof payload !== 'object') {
+      throw new Error('Réponse JSON invalide de l’indexeur.');
+    }
+    return payload;
+  }
+  if (response.status < 500) {
+    throw new Error(payload?.error ?? `API indisponible (HTTP ${response.status}).`);
+  }
+  return archivedApi(path);
 };
 
 const rpc = async (method, params = []) => {
@@ -421,13 +417,66 @@ async function renderTransactions(page = 0) {
   }));
 }
 
+function nftEventRows(events) {
+  if (!events.length) {
+    return '<tr><td colspan="7" class="empty">Aucun événement NFT indexé par un RPC configuré.</td></tr>';
+  }
+  return events.map((event) => {
+    const participants = [event.seller, event.buyer, event.from, event.to]
+      .filter(Boolean)
+      .map((address) => addressLink(address))
+      .join(' → ');
+    const price = event.priceWei === null
+      ? '—'
+      : `${escapeHtml(wei(event.priceWei))} DGV`;
+    const previousPrice = event.previousPriceWei === null
+      ? ''
+      : `<small>Précédent : ${escapeHtml(wei(event.previousPriceWei))} DGV</small>`;
+    return `<tr>
+      <td class="nft-event">${escapeHtml(event.eventName)}</td>
+      <td>${addressLink(event.nftAddress)}</td>
+      <td>${escapeHtml(event.tokenId ?? '—')}</td>
+      <td>${participants || '—'}</td>
+      <td class="amount">${price}${previousPrice}</td>
+      <td>${txHashLink(event.transactionHash)}</td>
+      <td>${blockLink(event.blockNumber)} · ${date(event.timestamp)}</td>
+    </tr>`;
+  }).join('');
+}
+
+async function renderNfts(page = 0) {
+  showLoading('Chargement des événements NFT indexés…');
+  if (!indexerBaseUrl) {
+    content.innerHTML = `${archiveNotice()}<section class="panel demo-state">
+      <h2>Événements NFT indisponibles dans cette archive</h2>
+      <p>L’archive statique ne contient aucun événement ERC‑721. Configurez un RPC Besu et un indexeur avec les adresses vérifiées des contrats NFT pour afficher les créations, transferts et ventes réels.</p>
+    </section>`;
+    return;
+  }
+  const data = await api(`/nft-events?limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`);
+  content.innerHTML = `${archiveNotice()}<div class="page-heading"><div><h2 class="page-title">Activité NFT</h2><p class="subtle">Événements Transfer ERC‑721 et événements du marketplace lus depuis les contrats configurés.</p></div></div>
+    <section class="panel"><div class="table-wrap"><table><thead><tr><th>Événement</th><th>Contrat NFT</th><th>Token ID</th><th>Participants</th><th>Montant DGV</th><th>Transaction</th><th>Bloc · date</th></tr></thead><tbody>${nftEventRows(data.items)}</tbody></table></div>${pagination(data.pagination.offset, data.pagination.total, 'nfts')}</section>`;
+  content.querySelectorAll('[data-page]').forEach((button) => button.addEventListener('click', () => {
+    location.hash = explorerRoutePath('nfts', button.dataset.page);
+  }));
+}
+
 function detailRows(pairs) {
   return `<div class="details-grid">${pairs.map(([label, value]) => `<div class="detail-row"><div class="detail-label">${escapeHtml(label)}</div><div class="detail-value">${value}</div></div>`).join('')}</div>`;
 }
 
 async function renderTransaction(hash) {
   showLoading('Chargement de la transaction indexée…');
-  const tx = await api(`/transactions/${encodeURIComponent(hash)}`);
+  let tx;
+  try {
+    tx = await api(`/transactions/${encodeURIComponent(hash)}`);
+  } catch (transactionError) {
+    const events = await api(`/nft-events?transactionHash=${encodeURIComponent(hash)}&limit=100&offset=0`);
+    if (!events.items.length) throw transactionError;
+    content.innerHTML = `${archiveNotice()}<div class="page-heading"><div><h2 class="page-title">Transaction NFT</h2><p class="subtle mono">${escapeHtml(hash)}</p></div><span class="status">Confirmée</span></div>
+      <section class="panel"><div class="panel-head"><h2>Événements vérifiés dans la transaction</h2></div><div class="table-wrap"><table><thead><tr><th>Événement</th><th>Contrat NFT</th><th>Token ID</th><th>Participants</th><th>Montant</th><th>Bloc</th><th>Date</th></tr></thead><tbody>${nftEventRows(events.items)}</tbody></table></div></section>`;
+    return;
+  }
   content.innerHTML = `${archiveNotice()}<div class="page-heading"><div><h2 class="page-title">Détails de la transaction</h2><p class="subtle mono">${escapeHtml(tx.hash)}</p></div>${status(tx.status)}</div>
     <section class="panel address-card">${detailRows([
       ['Hash', `<span class="mono">${escapeHtml(tx.hash)}</span>`],
@@ -500,10 +549,24 @@ async function universalSearch(value) {
       await api(`/transactions/${query}`);
       location.hash = explorerRoutePath('transaction', query);
       return;
-    } catch {
-      const block = await api(`/blocks/hash/${query}`);
-      location.hash = explorerRoutePath('block', block.number);
-      return;
+    } catch (transactionError) {
+      try {
+        const events = await api(`/nft-events?transactionHash=${query}&limit=1&offset=0`);
+        if (events.pagination.total > 0) {
+          location.hash = explorerRoutePath('transaction', query);
+          return;
+        }
+      } catch {
+        const block = await api(`/blocks/hash/${query}`);
+        location.hash = explorerRoutePath('block', block.number);
+        return;
+      }
+      const block = await api(`/blocks/hash/${query}`).catch(() => null);
+      if (block) {
+        location.hash = explorerRoutePath('block', block.number);
+        return;
+      }
+      throw transactionError;
     }
   }
   throw new Error('Entrez une adresse EVM, un hash 0x de 32 octets ou un numéro de bloc.');
@@ -518,6 +581,7 @@ async function renderRoute() {
     if (!route) await renderDashboard();
     else if (route === 'blocks' && Number.isSafeInteger(page) && page >= 0) await renderBlocks(page);
     else if (route === 'transactions' && Number.isSafeInteger(page) && page >= 0) await renderTransactions(page);
+    else if (route === 'nfts' && Number.isSafeInteger(page) && page >= 0) await renderNfts(page);
     else if (route === 'block' && parts[1]) await renderBlock(parts[1]);
     else if (route === 'transaction' && parts[1]) await renderTransaction(parts[1]);
     else if (route === 'address' && parts[1]) await renderAddress(parts[1], Number(parts[2] ?? 0));

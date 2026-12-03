@@ -9,7 +9,9 @@ const indexer = new BlockchainIndexer({
   rpc: new JsonRpcClient(config.rpcUrl),
   store,
   chainId: config.chainId,
-  startBlock: config.startBlock
+  startBlock: config.startBlock,
+  nftContractAddresses: config.nftContractAddresses,
+  marketplaceAddress: config.marketplaceAddress
 });
 const server = createApiServer({
   store,

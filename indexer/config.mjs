@@ -15,9 +15,25 @@ function readInteger(name, fallback, minimum = 0) {
   return parsed;
 }
 
+function readAddresses(name) {
+  const raw = process.env[name] ?? '';
+  const addresses = raw.split(',').map((address) => address.trim()).filter(Boolean);
+  if (addresses.some((address) => !/^0x[a-fA-F0-9]{40}$/.test(address))) {
+    throw new Error(`${name} must contain comma-separated EVM addresses.`);
+  }
+  return [...new Set(addresses.map((address) => address.toLowerCase()))];
+}
+
+const marketplaceAddresses = readAddresses('DIGEVRA_MARKETPLACE_ADDRESS');
+if (marketplaceAddresses.length > 1) {
+  throw new Error('DIGEVRA_MARKETPLACE_ADDRESS must contain only one address.');
+}
+
 export const config = Object.freeze({
   rpcUrl: process.env.DIGEVRA_RPC_URL ?? 'http://127.0.0.1:9545',
   chainId: 20261019,
+  nftContractAddresses: readAddresses('DIGEVRA_NFT_CONTRACT_ADDRESSES'),
+  marketplaceAddress: marketplaceAddresses[0] ?? '',
   startBlock: readInteger('INDEXER_START_BLOCK', 0),
   pollIntervalMs: readInteger('INDEXER_POLL_INTERVAL_MS', 3000, 250),
   apiHost: process.env.INDEXER_API_HOST ?? '127.0.0.1',

@@ -6,6 +6,13 @@ export interface DigevraRuntimeConfig {
   chainId: number;
   rpcUrl: string;
   indexerApiUrl: string;
+  nftContracts?: {
+    officialCollection?: string;
+    communityCollection?: string;
+    marketplace?: string;
+  };
+  ipfsUploadApiUrl?: string;
+  ipfsGateways?: string[];
   publicSnapshotAddresses?: string[];
   dgvUsdIndicativeRate?: number | null;
   walletUrl: string | null;

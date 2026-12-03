@@ -32,6 +32,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Install contract dependencies
+        run: npm ci --prefix contracts
+
       - name: Type-check tests
         run: npx tsc -p tsconfig.spec.json --noEmit
 
@@ -43,6 +46,15 @@ jobs:
 
       - name: Test blockchain indexer
         run: npm run test:indexer
+
+      - name: Test Pinata upload service
+        run: node --test ipfs/server.test.mjs
+
+      - name: Test NFT contracts
+        run: npm test --prefix contracts
+
+      - name: Compile NFT contracts
+        run: npm run compile --prefix contracts
 
       - name: Build Wallet and prepare Pages artifact
         run: npm run build:pages

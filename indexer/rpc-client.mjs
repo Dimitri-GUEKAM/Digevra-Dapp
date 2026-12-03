@@ -49,4 +49,12 @@ export class JsonRpcClient {
   getTransactionReceipt(hash) {
     return this.request('eth_getTransactionReceipt', [hash]);
   }
+
+  getLogs(blockNumber, addresses) {
+    return this.request('eth_getLogs', [{
+      fromBlock: `0x${blockNumber.toString(16)}`,
+      toBlock: `0x${blockNumber.toString(16)}`,
+      address: addresses
+    }]);
+  }
 }

@@ -8,6 +8,7 @@ import { IndexStore } from './store.mjs';
 
 const addressA = '0x1111111111111111111111111111111111111111';
 const addressB = '0x2222222222222222222222222222222222222222';
+const nftAddress = '0x3333333333333333333333333333333333333333';
 
 test('serves parameterized transaction/address queries with bounded pagination', async (context) => {
   const directory = mkdtempSync(join(tmpdir(), 'digevra-api-'));
@@ -33,6 +34,32 @@ test('serves parameterized transaction/address queries with bounded pagination',
       status: 1
     }]);
   }
+  store.saveBlock({
+    number: 3,
+    hash: `0x${'3'.repeat(64)}`,
+    parentHash: `0x${'2'.repeat(64)}`,
+    timestamp: 1_700_000_003,
+    transactions: []
+  }, [], [{
+    eventName: 'Transfer',
+    contractAddress: nftAddress,
+    nftAddress,
+    tokenId: '7',
+    listingId: null,
+    fromAddress: '0x0000000000000000000000000000000000000000',
+    toAddress: addressA,
+    sellerAddress: null,
+    buyerAddress: null,
+    priceWei: null,
+    previousPriceWei: null,
+    royaltyReceiver: null,
+    royaltyWei: null,
+    transactionHash: `0x${'c'.repeat(64)}`,
+    blockNumber: 3,
+    transactionIndex: 0,
+    logIndex: 0,
+    timestamp: 1_700_000_003
+  }]);
 
   const status = {
     state: 'ready',
@@ -75,6 +102,29 @@ test('serves parameterized transaction/address queries with bounded pagination',
   assert.equal(firstTenPayload.pagination.offset, 0);
   assert.equal(firstTenPayload.items.length, 2);
 
+  const nftsResponse = await fetch(`${baseUrl}/api/nfts?owner=${addressA}&limit=10&offset=0`);
+  const nftsPayload = await nftsResponse.json();
+  assert.equal(nftsResponse.status, 200);
+  assert.equal(nftsPayload.pagination.total, 1);
+  assert.equal(nftsPayload.items[0].contractAddress, nftAddress);
+  assert.equal(nftsPayload.items[0].tokenId, '7');
+
+  const nftEventsResponse = await fetch(
+    `${baseUrl}/api/nft-events?contract=${nftAddress}&tokenId=7&limit=10&offset=0`
+  );
+  const nftEventsPayload = await nftEventsResponse.json();
+  assert.equal(nftEventsResponse.status, 200);
+  assert.equal(nftEventsPayload.items[0].eventName, 'Transfer');
+  assert.equal(nftEventsPayload.items[0].transactionHash, `0x${'c'.repeat(64)}`);
+
+  const nftTransactionEvents = await fetch(
+    `${baseUrl}/api/nft-events?transactionHash=0x${'C'.repeat(64)}&limit=10&offset=0`
+  );
+  const nftTransactionPayload = await nftTransactionEvents.json();
+  assert.equal(nftTransactionEvents.status, 200);
+  assert.equal(nftTransactionPayload.pagination.total, 1);
+  assert.equal(nftTransactionPayload.items[0].transactionHash, `0x${'c'.repeat(64)}`);
+
   const lookup = await fetch(`${baseUrl}/api/transactions/${hashes[0]}`);
   assert.equal((await lookup.json()).blockNumber, 1);
 
@@ -96,6 +146,8 @@ test('serves parameterized transaction/address queries with bounded pagination',
   assert.equal(badAddress.status, 400);
   const oversized = await fetch(`${baseUrl}/api/transactions?limit=101`);
   assert.equal(oversized.status, 400);
+  const badNftHash = await fetch(`${baseUrl}/api/nft-events?transactionHash=invalid`);
+  assert.equal(badNftHash.status, 400);
   const methodNotAllowed = await fetch(`${baseUrl}/api/stats`, { method: 'POST' });
   assert.equal(methodNotAllowed.status, 405);
 });

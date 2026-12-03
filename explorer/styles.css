@@ -55,6 +55,7 @@ h1 span { color:#a99aff; }
 .panel-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding:18px 20px; border-bottom:1px solid #202b43; }
 .panel-head h2,.page-title { margin:0; font-size:17px; }
 .text-link { color:#a999ff; font-size:12px; font-weight:700; }
+.nft-event { color:#d5b2ff; font-weight:700; }
 .table-wrap { width:100%; overflow-x:auto; }
 table { width:100%; border-collapse:collapse; text-align:left; font-size:12px; }
 th { position:sticky; top:0; z-index:1; padding:12px 15px; color:#9daac3; background:#111a2b; font-weight:600; white-space:nowrap; }

@@ -8,6 +8,9 @@
 
 # Node
 /node_modules
+/contracts/node_modules
+/contracts/artifacts
+/contracts/cache
 npm-debug.log
 yarn-error.log
 

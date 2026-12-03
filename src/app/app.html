@@ -451,12 +451,17 @@
   </main>
 
   <main *ngIf="vueActive === 'nft'" class="content">
-    <section class="page-title">
-      <div>
-        <h1>NFT</h1>
-        <p>Cette fonctionnalité sera bientôt disponible.</p>
-      </div>
-    </section>
+    @defer (when vueActive === 'nft') {
+      <app-nft-marketplace
+        [provider]="nftProvider"
+        [signer]="nftSigner"
+        [walletAddress]="adresseWallet"
+        [networkVerified]="nftNetworkVerified"
+        (transactionConfirmed)="actualiserApresNft()">
+      </app-nft-marketplace>
+    } @placeholder {
+      <p class="loading-state">Chargement de l’espace NFT…</p>
+    }
   </main>
 
   @defer (when panneauTransfert === 'recevoir') {

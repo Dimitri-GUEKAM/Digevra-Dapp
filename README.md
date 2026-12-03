@@ -102,6 +102,24 @@ Besu; it may omit fees from transactions the indexer did not record and is
 always labeled as unverified. A genuinely current balance and live Explorer
 still require persistently hosted Besu and indexer services.
 
+### NFT collection and Explorer activity
+
+The Wallet's `/#/nft` view and the Explorer's `#/nfts` route read verified
+ERC-721 ownership and indexed transfer/marketplace events. The indexer API
+exposes `/api/nfts?owner=<address>` and `/api/nft-events`, with filters for
+wallet address, contract, token ID, and transaction hash. NFT-only transactions
+open their indexed event details in the Explorer.
+
+The indexer tracks only contracts explicitly configured on its server with
+`DIGEVRA_NFT_CONTRACT_ADDRESSES` (comma-separated ERC-721 addresses) and
+`DIGEVRA_MARKETPLACE_ADDRESS`. The public runtime config also requires verified
+collection/marketplace addresses, a stable RPC and indexer HTTPS endpoint, and
+a persistent Pinata upload API before live NFT actions can be enabled. The
+checked-in demo config intentionally leaves these values empty. Therefore this
+static publication has no deployed NFT contracts or real NFT event history;
+it does not fabricate tokens, CIDs, or transactions. Configure and verify the
+services and contract bytecode before presenting the marketplace as live.
+
 ### Read-only multichain portfolio
 
 The authenticated dashboard includes read-only balance adapters for Bitcoin

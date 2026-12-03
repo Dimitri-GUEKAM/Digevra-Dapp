@@ -329,3 +329,179 @@ test('uses local Explorer proxies instead of expired public endpoints during dev
     }
   }
 });
+
+test('shows indexed NFT events on the Explorer NFT route', async () => {
+  const event = {
+    eventName: 'NFTSold',
+    nftAddress: '0x3333333333333333333333333333333333333333',
+    tokenId: '42',
+    seller: '0x1111111111111111111111111111111111111111',
+    buyer: '0x2222222222222222222222222222222222222222',
+    from: null,
+    to: null,
+    priceWei: '2500000000000000000',
+    previousPriceWei: null,
+    transactionHash: `0x${'c'.repeat(64)}`,
+    blockNumber: 12,
+    timestamp: 1_700_000_012
+  };
+  const dom = new JSDOM(
+    '<a id="wallet-link"></a><form id="search-form"><input id="search-input"></form><div id="global-message" hidden></div><section id="content"></section>',
+    { url: 'https://explorer.example/#/nfts' }
+  );
+  const previousGlobals = {
+    document: globalThis.document,
+    window: globalThis.window,
+    location: globalThis.location,
+    fetch: globalThis.fetch,
+    DIGEVRA_CONFIG: globalThis.DIGEVRA_CONFIG
+  };
+  const requestedUrls = [];
+  globalThis.document = dom.window.document;
+  globalThis.window = dom.window;
+  globalThis.location = dom.window.location;
+  globalThis.DIGEVRA_CONFIG = {
+    deploymentMode: 'live',
+    rpcUrl: 'https://rpc.example',
+    indexerApiUrl: 'https://indexer.example/api'
+  };
+  globalThis.fetch = async (url) => {
+    requestedUrls.push(String(url));
+    return jsonResponse({
+      items: [event],
+      pagination: { limit: 10, offset: 0, total: 1, hasMore: false }
+    });
+  };
+
+  try {
+    await import('./explorer.js?nft-activity-route-regression');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const content = document.querySelector('#content');
+    assert.match(content.textContent, /Activité NFT/);
+    assert.match(content.textContent, /NFTSold/);
+    assert.match(content.textContent, /2\.5 DGV/);
+    assert.ok(content.querySelector(`a[title="${event.transactionHash}"]`));
+    assert.deepEqual(requestedUrls, [
+      'https://indexer.example/api/nft-events?limit=10&offset=0'
+    ]);
+    assert.equal(document.querySelector('#global-message').hidden, true);
+  } finally {
+    dom.window.close();
+    for (const [name, value] of Object.entries(previousGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  }
+});
+
+test('does not present NFT events when demo mode has no live indexer', async () => {
+  const dom = new JSDOM(
+    '<a id="wallet-link"></a><form id="search-form"><input id="search-input"></form><div id="global-message" hidden></div><section id="content"></section>',
+    { url: 'https://explorer.example/#/nfts' }
+  );
+  const previousGlobals = {
+    document: globalThis.document,
+    window: globalThis.window,
+    location: globalThis.location,
+    fetch: globalThis.fetch,
+    DIGEVRA_CONFIG: globalThis.DIGEVRA_CONFIG
+  };
+  globalThis.document = dom.window.document;
+  globalThis.window = dom.window;
+  globalThis.location = dom.window.location;
+  globalThis.DIGEVRA_CONFIG = {
+    deploymentMode: 'demo',
+    rpcUrl: '',
+    indexerApiUrl: ''
+  };
+  globalThis.fetch = async (url) => {
+    throw new Error(`Demo NFT route must not request live data: ${String(url)}`);
+  };
+
+  try {
+    await import('./explorer.js?demo-nft-route-regression');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const content = document.querySelector('#content').textContent;
+    assert.match(content, /Événements NFT indisponibles dans cette archive/);
+    assert.match(content, /aucun événement ERC‑721/);
+    assert.doesNotMatch(content, /NFTSold|Transfer/);
+    assert.equal(document.querySelector('#global-message').hidden, true);
+  } finally {
+    dom.window.close();
+    for (const [name, value] of Object.entries(previousGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  }
+});
+
+test('opens a transaction detail page using its indexed NFT events', async () => {
+  const transactionHash = `0x${'d'.repeat(64)}`;
+  const event = {
+    eventName: 'Transfer',
+    nftAddress: '0x3333333333333333333333333333333333333333',
+    tokenId: '42',
+    from: '0x1111111111111111111111111111111111111111',
+    to: '0x2222222222222222222222222222222222222222',
+    seller: null,
+    buyer: null,
+    priceWei: null,
+    previousPriceWei: null,
+    transactionHash,
+    blockNumber: 13,
+    timestamp: 1_700_000_013
+  };
+  const dom = new JSDOM(
+    '<a id="wallet-link"></a><form id="search-form"><input id="search-input"></form><div id="global-message" hidden></div><section id="content"></section>',
+    { url: `https://explorer.example/#/transaction/${transactionHash}` }
+  );
+  const previousGlobals = {
+    document: globalThis.document,
+    window: globalThis.window,
+    location: globalThis.location,
+    fetch: globalThis.fetch,
+    DIGEVRA_CONFIG: globalThis.DIGEVRA_CONFIG
+  };
+  const requestedUrls = [];
+  globalThis.document = dom.window.document;
+  globalThis.window = dom.window;
+  globalThis.location = dom.window.location;
+  globalThis.DIGEVRA_CONFIG = {
+    deploymentMode: 'live',
+    rpcUrl: 'https://rpc.example',
+    indexerApiUrl: 'https://indexer.example/api'
+  };
+  globalThis.fetch = async (url) => {
+    requestedUrls.push(String(url));
+    if (String(url).startsWith('https://indexer.example/api/transactions/')) {
+      return new Response(JSON.stringify({ error: 'Transaction not indexed.' }), { status: 404 });
+    }
+    return jsonResponse({
+      items: [event],
+      pagination: { limit: 100, offset: 0, total: 1, hasMore: false }
+    });
+  };
+
+  try {
+    await import('./explorer.js?nft-only-transaction-regression');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const content = document.querySelector('#content');
+    assert.match(content.textContent, /Transaction NFT/);
+    assert.match(content.textContent, /Transfer/);
+    assert.match(content.textContent, /Token ID/);
+    assert.deepEqual(requestedUrls, [
+      `https://indexer.example/api/transactions/${transactionHash}`,
+      `https://indexer.example/api/nft-events?transactionHash=${transactionHash}&limit=100&offset=0`
+    ]);
+    assert.equal(document.querySelector('#global-message').hidden, true);
+  } finally {
+    dom.window.close();
+    for (const [name, value] of Object.entries(previousGlobals)) {
+      if (value === undefined) delete globalThis[name];
+      else globalThis[name] = value;
+    }
+  }
+});
