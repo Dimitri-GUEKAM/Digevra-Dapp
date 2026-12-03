@@ -20,17 +20,19 @@ path 404. Dashboard routes are `/#/`, `/#/activity`, `/#/settings`, and
 encrypted local vault does not navigate away from the requested route. No
 password, private key, or recovery phrase is stored in these preferences.
 
-The checked-in `public/digevra-config.js` currently selects `live` mode through
-a temporary Cloudflare Quick Tunnel to the local, restricted Explorer proxy.
-The proxy serves RPC and read-only indexer requests over HTTPS; the RPC accepts
-only allowlisted methods and limits signed transaction broadcasts to six per
-client per minute. The tunnel URL is temporary, has no uptime guarantee, and
-depends on this PC, Besu, and the indexer remaining online. It is not permanent
-infrastructure. If the tunnel restarts and its URL changes, update both
-`rpcUrl` and `indexerApiUrl` in `public/digevra-config.js`, verify the HTTPS
-endpoints, then rebuild and publish Pages. When the PC is off or the tunnel is
-disconnected, Pages remains available but live balances, indexer history, and
-transaction broadcasts do not.
+The checked-in `public/digevra-config.js` selects `demo` mode and deliberately
+keeps `rpcUrl` and `indexerApiUrl` empty. The former Cloudflare Quick Tunnel
+hostname is temporary and no longer resolves; publishing it caused repeated
+DNS failures in browsers. Pages therefore uses the dated static DIGEVRA
+snapshots and Explorer archive instead of repeatedly requesting an unavailable
+RPC/indexer. This mode is read-only and does not support live balances,
+complete live history, or transaction broadcasts.
+
+To enable live mode again, first provide persistently hosted Besu and indexer
+services behind a stable public HTTPS proxy. Only then set `deploymentMode` to
+`live`, configure and verify both public HTTPS endpoints in
+`public/digevra-config.js`, and rebuild and publish Pages. Do not publish a
+temporary Quick Tunnel URL as a production endpoint.
 
 The Pages build rejects missing, non-HTTPS, loopback, and private-network
 endpoints in live mode; demo mode must keep both backend URLs empty. Never
@@ -44,8 +46,8 @@ USD per DGV), an internal demonstration rate rather than an official market
 quote. For example, 5,000 DGV is calculated as `$1,250.00`. Update that single
 configuration value to change the rate. The display is labeled **Valeur
 indicative** and is calculated from the selected wallet's live DGV balance or
-its clearly stale verified snapshot; it is hidden with the balance privacy
-toggle and is not shown for Sepolia.
+its clearly stale snapshot; it is hidden with the balance privacy toggle and
+is not shown for Sepolia.
 
 ### Public DIGEVRA snapshots and offline display
 

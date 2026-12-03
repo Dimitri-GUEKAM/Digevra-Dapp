@@ -58,9 +58,10 @@ test('serves the Explorer and proxies indexer and approved Besu requests', async
   const runtimeConfig = await fetch(`${explorerUrl}/digevra-config.js`);
   assert.equal(runtimeConfig.status, 200);
   const runtimeConfigText = await runtimeConfig.text();
-  assert.match(runtimeConfigText, /deploymentMode: 'live'/);
-  assert.match(runtimeConfigText, /rpcUrl: 'https:\/\/[^']+\/rpc'/);
-  assert.match(runtimeConfigText, /indexerApiUrl: 'https:\/\/[^']+\/api'/);
+  assert.match(runtimeConfigText, /deploymentMode: 'demo'/);
+  assert.match(runtimeConfigText, /rpcUrl: ''/);
+  assert.match(runtimeConfigText, /indexerApiUrl: ''/);
+  assert.doesNotMatch(runtimeConfigText, /trycloudflare\.com/i);
   assert.doesNotMatch(runtimeConfigText, /https?:\/\/(localhost|127\.0\.0\.1)/i);
 
   const history = await fetch(

@@ -1,8 +1,8 @@
 globalThis.DIGEVRA_CONFIG = Object.freeze({
-  deploymentMode: 'live',
+  deploymentMode: 'demo',
   chainId: 20261019,
-  rpcUrl: 'https://celebrity-mass-ruling-liberal.trycloudflare.com/rpc',
-  indexerApiUrl: 'https://celebrity-mass-ruling-liberal.trycloudflare.com/api',
+  rpcUrl: '',
+  indexerApiUrl: '',
   dgvUsdIndicativeRate: 0.25,
   publicSnapshotAddresses: [
     '0x35b4336eF00eD099e030D29f925f2C69FD86b912'
